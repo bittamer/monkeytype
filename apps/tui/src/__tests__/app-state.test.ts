@@ -183,6 +183,25 @@ describe("TUI time rendering", () => {
     ).not.toContain("[38;");
   });
 
+  it("wraps result summaries within narrow terminal columns", () => {
+    const engine = new TypingEngine({
+      words: ["one", "two", "three"],
+      config: { mode: "words", mode2: 3, language: "chinese_simplified" },
+    });
+    engine.insertText("one two three", 30_000);
+
+    const rendered = stripAnsi(
+      renderSpike(engine.getState(), {
+        columns: 20,
+        color: false,
+      }),
+    );
+
+    for (const line of rendered.split("\n")) {
+      expect(line.length).toBeLessThanOrEqual(20);
+    }
+  });
+
   it("renders settings, help and command palette screens", () => {
     const state = createAppState(
       {

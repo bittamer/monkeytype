@@ -1,4 +1,5 @@
 import {
+  AssetValidationError,
   loadQuotes,
   loadLanguage,
   pickQuote,
@@ -25,6 +26,7 @@ import {
 
 export type ParsedTuiArgs = {
   help: boolean;
+  version: boolean;
   selfTest: boolean;
   history: boolean;
   historyLimit: number;
@@ -65,6 +67,7 @@ export class CliArgumentError extends Error {
 export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
   const parsed: ParsedTuiArgs = {
     help: false,
+    version: false,
     selfTest: false,
     history: false,
     historyLimit: 20,
@@ -88,6 +91,10 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
       case "--help":
       case "-h":
         parsed.help = true;
+        break;
+      case "--version":
+      case "-v":
+        parsed.version = true;
         break;
       case "--self-test":
         parsed.selfTest = true;
@@ -118,7 +125,7 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
         parsed.history = true;
         break;
       case "--min-wpm":
-        parsed.minWpm = readInteger(arg, next, 0, 1_000);
+        parsed.minWpm = readInteger(arg, next, 0, Number.MAX_SAFE_INTEGER);
         parsed.history = true;
         index++;
         break;
@@ -314,11 +321,7 @@ export async function resolveEngineOptions(
         ? await quoteById(language, config.quoteId)
         : config.favoriteQuotesOnly
           ? await favoriteQuote(language, config, context.resultStore)
-          : await pickQuote({
-              language,
-              lengthGroup: config.quoteLength,
-              seed: 0,
-            });
+          : await pickQuoteOrThrow(language, config.quoteLength);
     const generated = applyTerminalFunboxes({
       words: wordsFromText(quote.text),
       targetText: quote.text,
@@ -347,16 +350,17 @@ export async function resolveEngineOptions(
       targetText: custom.text,
       funboxes,
     });
+    const targetText = generated.targetText ?? custom.text;
     return {
       generated: {
         words: generated.words,
-        targetText: generated.targetText,
+        targetText,
         source: custom.source,
       },
       config: {
         ...coreConfig,
         mode: "custom",
-        mode2: wordsFromText(custom.text).length,
+        mode2: wordsFromText(targetText).length,
       },
     };
   }
@@ -376,7 +380,7 @@ export async function resolveEngineOptions(
     };
   }
 
-  const language = await loadLanguage(config.language);
+  const language = await loadLanguageOrThrow(config.language);
   const count =
     config.mode === "time" ? timeWordCount(config.time) : config.words;
   const generated = applyTerminalFunboxes({
@@ -488,7 +492,7 @@ async function quoteById(
   language: string,
   quoteId: number,
 ): Promise<QuoteAsset> {
-  const quotes = await loadQuotes(language);
+  const quotes = await loadQuotesOrThrow(language);
   const quote = quotes.quotes.find((candidate) => candidate.id === quoteId);
   if (quote === undefined) {
     throw new CliArgumentError(`Quote ${quoteId} not found for ${language}`);
@@ -508,7 +512,7 @@ async function favoriteQuote(
   if (favorites.length === 0) {
     throw new CliArgumentError(`No favorite quotes for ${language}`);
   }
-  const quotes = await loadQuotes(language);
+  const quotes = await loadQuotesOrThrow(language);
   const group = quotes.groups[config.quoteLength] ?? quotes.groups[0];
   const ids = new Set(favorites.map((favorite) => favorite.quoteId));
   const quote = quotes.quotes.find(
@@ -524,6 +528,63 @@ async function favoriteQuote(
     );
   }
   return quote;
+}
+
+async function pickQuoteOrThrow(
+  language: string,
+  lengthGroup: number,
+): Promise<QuoteAsset> {
+  try {
+    return await pickQuote({
+      language,
+      lengthGroup,
+      seed: 0,
+    });
+  } catch (error) {
+    throw assetLoadError(`Unknown quote language: ${language}`, error);
+  }
+}
+
+async function loadQuotesOrThrow(language: string): Promise<{
+  language: string;
+  groups: [number, number][];
+  quotes: QuoteAsset[];
+}> {
+  try {
+    return await loadQuotes(language);
+  } catch (error) {
+    throw assetLoadError(`Unknown quote language: ${language}`, error);
+  }
+}
+
+async function loadLanguageOrThrow(
+  language: string,
+): Promise<Awaited<ReturnType<typeof loadLanguage>>> {
+  try {
+    return await loadLanguage(language);
+  } catch (error) {
+    throw assetLoadError(`Unknown language: ${language}`, error);
+  }
+}
+
+function assetLoadError(message: string, error: unknown): CliArgumentError {
+  if (error instanceof CliArgumentError) return error;
+  if (error instanceof AssetValidationError) {
+    return new CliArgumentError(error.message);
+  }
+  if (isNotFoundError(error)) return new CliArgumentError(message);
+  return new CliArgumentError(
+    error instanceof Error ? error.message : String(error),
+  );
+}
+
+function isNotFoundError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "ENOENT"
+  );
 }
 
 async function resolveCustomText(

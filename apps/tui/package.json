@@ -20,7 +20,7 @@
     "directory": "apps/tui"
   },
   "bin": {
-    "monkeytype-tui": "./dist/cli.js"
+    "monkeytype-tui": "dist/cli.js"
   },
   "files": [
     "dist",

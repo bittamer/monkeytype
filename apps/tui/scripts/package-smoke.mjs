@@ -101,6 +101,19 @@ if (
   throw new Error("Installed config smoke did not print TUI config");
 }
 
+const publishDryRun = await run(
+  "npm",
+  ["publish", "--dry-run", "--access", "public"],
+  {
+    cwd: appRoot,
+    env: smokeEnv,
+  },
+);
+const publishOutput = `${publishDryRun.stdout}\n${publishDryRun.stderr}`;
+if (/auto-corrected|bin\[/u.test(publishOutput)) {
+  throw new Error("Publish dry-run would rewrite package metadata");
+}
+
 console.log(`Package smoke passed: ${tarball}`);
 
 /**

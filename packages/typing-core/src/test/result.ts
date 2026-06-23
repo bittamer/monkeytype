@@ -33,6 +33,9 @@ export function buildResult(input: {
   };
   const rawCount =
     charBreakdown.allCorrect + charBreakdown.incorrect + charBreakdown.extra;
+  const invalidReason =
+    input.invalidReason ??
+    (rawCount > 0 && durationSeconds < 1 ? "tooShort" : null);
   return {
     wpm: calculateWpm(charStats.correct, durationSeconds),
     rawWpm: calculateWpm(rawCount, durationSeconds),
@@ -60,7 +63,7 @@ export function buildResult(input: {
     funboxes: [...input.config.funboxes],
     stopOnError: input.config.stopOnError,
     bailedOut: input.bailedOut ?? false,
-    invalidReason: input.invalidReason ?? null,
+    invalidReason,
   };
 }
 

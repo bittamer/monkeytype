@@ -11,10 +11,18 @@ npm i -g @monkeytype/tui
 monkeytype-tui
 ```
 
+Until the first npm publish, run from a checkout:
+
+```sh
+npm run build-tui
+node apps/tui/dist/cli.js --help
+```
+
 Useful commands:
 
 ```sh
 monkeytype-tui --help
+monkeytype-tui --version
 monkeytype-tui --time 30
 monkeytype-tui --words 25 --language english_1k
 monkeytype-tui --mode quote --quote-length short
@@ -22,6 +30,9 @@ monkeytype-tui --history
 monkeytype-tui --show-config
 monkeytype-tui --export-config config.json
 ```
+
+Inside the interactive TUI, `F1` opens help, `F2` opens settings, and `Ctrl-K`
+opens the command palette.
 
 ## Scope
 
@@ -40,6 +51,13 @@ Primary platforms:
 
 The terminal should support UTF-8 and ANSI escapes. Truecolor is preferred, but
 `--color-mode 256` and `--color-mode none` are supported.
+
+Known limitations:
+
+- IME composition preview and terminal bidi rendering are terminal-dependent.
+- `--color-mode none` disables color escapes, but full-screen rendering still
+  uses basic terminal control escapes.
+- Very fast pasted tests are marked too short for saved PB/XP purposes.
 
 ## Data
 
@@ -76,4 +94,4 @@ npm run release-tui-dry
 
 `smoke-tui-package` packs the npm tarball, installs it into a temporary global
 prefix, then runs installed `monkeytype-tui` from outside the repo to verify the
-bin, assets, config, and quote loading.
+bin, assets, config, quote loading, and npm publish dry-run metadata.

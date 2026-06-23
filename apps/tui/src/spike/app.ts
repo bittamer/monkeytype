@@ -54,6 +54,8 @@ import { renderApp, renderSpike, type RenderOptions } from "./render.js";
 
 export { parseTuiArgs, resolveEngineOptions };
 
+export const tuiVersion = "0.1.0";
+
 export type SpikeTuiOptions = {
   argv: string[];
   stdin: NodeJS.ReadStream;
@@ -69,6 +71,10 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
   try {
     if (parsed.help) {
       options.stdout.write(helpText());
+      return;
+    }
+    if (parsed.version) {
+      options.stdout.write(`${tuiVersion}\n`);
       return;
     }
 
@@ -109,11 +115,13 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
 
       if (parsed.selfTest) {
         const state = runSelfTest(config, engineOptions);
+        const colorMode = selfTestColorMode(config);
         options.stdout.write(
           `${renderSpike(state.engine.getState(), {
             columns: 80,
             rows: 24,
-            color: false,
+            color: colorMode !== "none",
+            colorMode,
             theme,
             compact: config.compactMode,
             maxWordRows: config.maxWordRows,
@@ -564,7 +572,7 @@ function renderHistory(results: SavedResult[]): string {
     "",
     ...results.map(
       (saved) =>
-        `${saved.id}  ${saved.createdAt}  ${saved.result.mode} ${saved.result.mode2}  ${saved.result.language}  ${saved.result.wpm.toFixed(2)} wpm  ${saved.result.accuracy.toFixed(2)}%  ${saved.xp} xp${saved.isPb ? "  PB" : ""}${saved.tags.length > 0 ? `  #${saved.tags.join(" #")}` : ""}`,
+        `${saved.id}  ${saved.createdAt}  ${saved.result.mode} ${saved.result.mode2}  ${saved.result.language}  ${saved.result.wpm.toFixed(2)} wpm  ${saved.result.accuracy.toFixed(2)}%  ${saved.xp} xp${saved.result.funboxes.length > 0 ? `  funbox:${saved.result.funboxes.join("+")}` : ""}${saved.isPb ? "  PB" : ""}${saved.tags.length > 0 ? `  #${saved.tags.join(" #")}` : ""}`,
     ),
     "",
   ].join("\n");
@@ -642,17 +650,19 @@ function renderWeakSpots(store: ResultStore): string {
 }
 
 function renderReplay(store: ResultStore, resultId: string): string {
+  if (store.getResult(resultId) === null) return "Result not found.\n";
   const events = store.getReplayEvents(resultId);
   if (events.length === 0) return "No replay events.\n";
+  const baseAt = replayEventAt(events[0]);
   return [
     "Monkeytype TUI Replay",
     "",
-    ...events.slice(0, 80).map((event) => replayLine(event)),
+    ...events.slice(0, 80).map((event) => replayLine(event, baseAt)),
     "",
   ].join("\n");
 }
 
-function replayLine(event: unknown): string {
+function replayLine(event: unknown, baseAt: number): string {
   if (typeof event !== "object" || event === null) return String(event);
   const data = event as Record<string, unknown>;
   const at = typeof data["at"] === "number" ? data["at"] : 0;
@@ -662,7 +672,13 @@ function replayLine(event: unknown): string {
     typeof data["correct"] === "boolean"
       ? ` ${data["correct"] ? "ok" : "miss"}`
       : "";
-  return `${at.toFixed(0)}ms  ${type}${text}${correct}`;
+  return `${Math.max(at - baseAt, 0).toFixed(0)}ms  ${type}${text}${correct}`;
+}
+
+function replayEventAt(event: unknown): number {
+  if (typeof event !== "object" || event === null) return 0;
+  const at = (event as Record<string, unknown>)["at"];
+  return typeof at === "number" ? at : 0;
 }
 
 function parseArgsOrExit(options: SpikeTuiOptions): ParsedTuiArgs | null {
@@ -726,6 +742,13 @@ function runSelfTest(
   return state;
 }
 
+function selfTestColorMode(config: TuiConfig): ResolvedColorMode {
+  if (config.colorMode === "256" || config.colorMode === "truecolor") {
+    return config.colorMode;
+  }
+  return "none";
+}
+
 async function readImportConfig(filePath: string): Promise<TuiConfig> {
   let parsed: unknown;
   try {
@@ -754,7 +777,15 @@ async function resolveTheme(name: string): Promise<AnsiTheme> {
 }
 
 async function readLimitedTextFile(filePath: string): Promise<string> {
-  const text = await readFile(filePath, "utf8");
+  let text: string;
+  try {
+    text = await readFile(filePath, "utf8");
+  } catch (error) {
+    if (isNotFoundError(error)) {
+      throw new CliArgumentError(`Custom text file not found: ${filePath}`);
+    }
+    throw error;
+  }
   if (text.trim().length === 0) {
     throw new CliArgumentError("Custom text file is empty");
   }

@@ -181,6 +181,31 @@ describe("TypingEngine", () => {
     });
   });
 
+  it("normalizes decomposed accents for final stats", () => {
+    const engine = new TypingEngine({
+      generated: {
+        source: "custom",
+        words: ["Café", "naïve", "coöperate"],
+        targetText: "Café naïve coöperate",
+      },
+      config: { mode: "custom", mode2: 3 },
+    });
+
+    engine.insertText("Cafe\u0301 nai\u0308ve coo\u0308perat", 1_000);
+    engine.insertText("e", 13_000);
+
+    expect(engine.getState().result).toMatchObject({
+      wpm: 20,
+      rawWpm: 20,
+      charStats: {
+        correct: 20,
+        incorrect: 0,
+        extra: 0,
+        missed: 0,
+      },
+    });
+  });
+
   it("keeps zen mode open until manual finish", () => {
     const engine = new TypingEngine({
       generated: { source: "zen", words: [], targetText: "" },
@@ -220,5 +245,17 @@ describe("stats helpers", () => {
     });
     expect(graphemes("e\u0301")).toEqual(["é"]);
     expect(cellWidth("界")).toBe(2);
+  });
+
+  it("marks sub-second completed results too short for storage", () => {
+    const engine = new TypingEngine({
+      words: ["abc"],
+      config: { mode: "words", mode2: 1 },
+    });
+
+    engine.insertText("ab", 0);
+    engine.insertText("c", 100);
+
+    expect(engine.getState().result?.invalidReason).toBe("tooShort");
   });
 });

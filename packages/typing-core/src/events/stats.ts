@@ -34,8 +34,10 @@ export function calculateCharBreakdown(
   inputText: string,
   partialCurrentWordCounts = false,
 ): CharBreakdown {
-  const target = graphemes(targetText);
-  const input = graphemes(inputText);
+  const normalizedTargetText = targetText.normalize("NFC");
+  const normalizedInputText = inputText.normalize("NFC");
+  const target = graphemes(normalizedTargetText);
+  const input = graphemes(normalizedInputText);
   let allCorrect = 0;
   let incorrect = 0;
 
@@ -48,8 +50,8 @@ export function calculateCharBreakdown(
   }
 
   const correct = correctWordChars(
-    targetText,
-    inputText,
+    normalizedTargetText,
+    normalizedInputText,
     partialCurrentWordCounts,
   );
 
@@ -103,8 +105,8 @@ function correctWordChars(
   inputText: string,
   partialCurrentWordCounts: boolean,
 ): number {
-  const targetWords = targetText.split(" ");
-  const inputWords = inputText.split(" ");
+  const targetWords = targetText.normalize("NFC").split(" ");
+  const inputWords = inputText.normalize("NFC").split(" ");
   let correct = 0;
 
   for (let index = 0; index < targetWords.length; index++) {

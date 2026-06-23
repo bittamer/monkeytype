@@ -11,6 +11,7 @@ import {
   parseTuiArgs,
   resolveEngineOptions,
   runSpikeTui,
+  tuiVersion,
 } from "../spike/app.js";
 import { normalizeKeypress } from "../spike/input.js";
 import { renderSpike } from "../spike/render.js";
@@ -195,6 +196,7 @@ describe("TUI asset options", () => {
     expect(() => parseTuiArgs(["--color-mode", "nope"])).toThrow(
       "Invalid color mode: nope",
     );
+    expect(parseTuiArgs(["--version"])).toMatchObject({ version: true });
   });
 
   it("parses local history and result flags", () => {
@@ -298,6 +300,23 @@ describe("TUI asset options", () => {
     });
   });
 
+  it("reports missing assets as CLI argument errors", async () => {
+    await expect(
+      resolveEngineOptions({
+        ...defaultTuiConfig,
+        mode: "words",
+        language: "not_a_language",
+      }),
+    ).rejects.toThrow("Unknown language: not_a_language");
+    await expect(
+      resolveEngineOptions({
+        ...defaultTuiConfig,
+        mode: "quote",
+        language: "not_a_language",
+      }),
+    ).rejects.toThrow("Unknown quote language: not_a_language");
+  });
+
   it("applies terminal funboxes to generated words", async () => {
     const options = await resolveEngineOptions({
       ...defaultTuiConfig,
@@ -309,6 +328,18 @@ describe("TUI asset options", () => {
 
     expect(options.config?.funboxes).toEqual(["capitals", "rot13"]);
     expect(options.words?.slice(0, 2)).toEqual(["Gur", "Or"]);
+  });
+
+  it("updates custom mode word count after nospace funbox", async () => {
+    const options = await resolveEngineOptions({
+      ...defaultTuiConfig,
+      mode: "custom",
+      customText: "alpha beta",
+      funboxes: ["nospace"],
+    });
+
+    expect(options.config?.mode2).toBe(1);
+    expect(options.generated?.targetText).toBe("alphabeta");
   });
 
   it("resolves time mode into an expanded language word set", async () => {
@@ -452,6 +483,71 @@ describe("TUI asset options", () => {
     expect(stderr.output()).toBe("");
   });
 
+  it("prints concise CLI errors for missing assets and files", async () => {
+    const invalidLanguageErr = createBufferedStream();
+    const missingFileErr = createBufferedStream();
+    const oldExitCode = process.exitCode;
+
+    try {
+      await runSpikeTui({
+        argv: ["--no-config", "--self-test", "--language", "not_a_language"],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: createBufferedStream(),
+        stderr: invalidLanguageErr,
+        now: () => 0,
+      });
+      expect(process.exitCode).toBe(2);
+      process.exitCode = undefined;
+      await runSpikeTui({
+        argv: ["--no-config", "--custom-text-file", "/no/such/file.txt"],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: createBufferedStream(),
+        stderr: missingFileErr,
+        now: () => 0,
+      });
+      expect(process.exitCode).toBe(2);
+    } finally {
+      process.exitCode = oldExitCode;
+    }
+
+    expect(invalidLanguageErr.output()).toBe(
+      "Unknown language: not_a_language\n",
+    );
+    expect(missingFileErr.output()).toBe(
+      "Custom text file not found: /no/such/file.txt\n",
+    );
+  });
+
+  it("prints version and forced self-test color", async () => {
+    const versionOut = createBufferedStream();
+    const colorOut = createBufferedStream();
+
+    await runSpikeTui({
+      argv: ["--version"],
+      stdin: { isTTY: false } as NodeJS.ReadStream,
+      stdout: versionOut,
+      stderr: createBufferedStream(),
+      now: () => 0,
+    });
+    await runSpikeTui({
+      argv: [
+        "--no-config",
+        "--self-test",
+        "--words",
+        "5",
+        "--color-mode",
+        "truecolor",
+      ],
+      stdin: { isTTY: false } as NodeJS.ReadStream,
+      stdout: colorOut,
+      stderr: createBufferedStream(),
+      now: () => 0,
+    });
+
+    expect(versionOut.output()).toBe(`${tuiVersion}\n`);
+    expect(colorOut.output()).toContain("[38;2;");
+  });
+
   it("renders filtered local history and result detail", async () => {
     const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
     const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
@@ -560,7 +656,47 @@ describe("TUI asset options", () => {
     expect(activityOut.output()).toContain("streak 1");
     expect(xpOut.output()).toContain("40 xp");
     expect(weakOut.output()).toContain("missed  1");
-    expect(replayOut.output()).toContain("inputAccepted m ok");
+    expect(replayOut.output()).toContain("0ms  inputAccepted m ok");
+  });
+
+  it("distinguishes funbox PB rows and missing replays", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
+    const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
+    process.env["MONKEYTYPE_TUI_DATA_DIR"] = dataDir;
+    const store = await openResultStore({
+      id: fixedIds(["funbox-result"]),
+      now: fixedDates(),
+    });
+    store.saveResult(result({ funboxes: ["rot13"] }));
+    store.close();
+    const historyOut = createBufferedStream();
+    const replayOut = createBufferedStream();
+
+    try {
+      await runSpikeTui({
+        argv: ["--history", "--pb-only"],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: historyOut,
+        stderr: createBufferedStream(),
+        now: () => 0,
+      });
+      await runSpikeTui({
+        argv: ["--replay", "missing-result"],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: replayOut,
+        stderr: createBufferedStream(),
+        now: () => 0,
+      });
+    } finally {
+      if (oldDataDir === undefined) {
+        delete process.env["MONKEYTYPE_TUI_DATA_DIR"];
+      } else {
+        process.env["MONKEYTYPE_TUI_DATA_DIR"] = oldDataDir;
+      }
+    }
+
+    expect(historyOut.output()).toContain("funbox:rot13");
+    expect(replayOut.output()).toBe("Result not found.\n");
   });
 
   it("saves and lists custom text through the CLI facade", async () => {
