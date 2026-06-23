@@ -1,8 +1,16 @@
-import { TypingEngine } from "@monkeytype/typing-core";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { openResultStore } from "@monkeytype/local-user-data";
+import { TypingEngine, type TypingResult } from "@monkeytype/typing-core";
 import { describe, expect, it } from "vitest";
 import { defaultTuiConfig } from "../config.js";
 import { stripAnsi } from "../spike/ansi.js";
-import { parseTuiArgs, resolveEngineOptions } from "../spike/app.js";
+import {
+  parseTuiArgs,
+  resolveEngineOptions,
+  runSpikeTui,
+} from "../spike/app.js";
 import { normalizeKeypress } from "../spike/input.js";
 import { renderSpike } from "../spike/render.js";
 import { cellWidth, graphemes } from "../spike/unicode.js";
@@ -147,6 +155,23 @@ describe("TUI asset options", () => {
     );
   });
 
+  it("parses local history and result flags", () => {
+    expect(parseTuiArgs(["--history", "--history-limit", "5"])).toMatchObject({
+      history: true,
+      historyLimit: 5,
+    });
+    expect(parseTuiArgs(["--history-limit", "5"])).toMatchObject({
+      history: true,
+      historyLimit: 5,
+    });
+    expect(parseTuiArgs(["--result", "abc123"])).toMatchObject({
+      resultId: "abc123",
+    });
+    expect(() => parseTuiArgs(["--history-limit", "0"])).toThrow(
+      "--history-limit must be between 1 and 500",
+    );
+  });
+
   it("resolves language words into core engine options", async () => {
     const options = await resolveEngineOptions({
       ...defaultTuiConfig,
@@ -193,4 +218,136 @@ describe("TUI asset options", () => {
       language: "english",
     });
   });
+
+  it("renders empty local history non-interactively", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
+    const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
+    process.env["MONKEYTYPE_TUI_DATA_DIR"] = dataDir;
+    const stdout = createBufferedStream();
+    const stderr = createBufferedStream();
+
+    try {
+      await runSpikeTui({
+        argv: ["--history"],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout,
+        stderr,
+        now: () => 0,
+      });
+    } finally {
+      if (oldDataDir === undefined) {
+        delete process.env["MONKEYTYPE_TUI_DATA_DIR"];
+      } else {
+        process.env["MONKEYTYPE_TUI_DATA_DIR"] = oldDataDir;
+      }
+    }
+
+    expect(stdout.output()).toBe("No local results.\n");
+    expect(stderr.output()).toBe("");
+  });
+
+  it("renders filtered local history and result detail", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
+    const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
+    process.env["MONKEYTYPE_TUI_DATA_DIR"] = dataDir;
+    const store = await openResultStore({
+      id: fixedIds(["english-words", "spanish-words"]),
+      now: fixedDates(),
+    });
+    store.saveResult(result({ language: "english", wpm: 70 }), {
+      terminal: "xterm-256color",
+      terminalColumns: 100,
+      terminalRows: 40,
+    });
+    store.saveResult(result({ language: "spanish", wpm: 80 }));
+    store.close();
+    const historyOut = createBufferedStream();
+    const detailOut = createBufferedStream();
+
+    try {
+      await runSpikeTui({
+        argv: ["--history", "--mode", "words", "--language", "english"],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: historyOut,
+        stderr: createBufferedStream(),
+        now: () => 0,
+      });
+      await runSpikeTui({
+        argv: ["--result", "english-words"],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: detailOut,
+        stderr: createBufferedStream(),
+        now: () => 0,
+      });
+    } finally {
+      if (oldDataDir === undefined) {
+        delete process.env["MONKEYTYPE_TUI_DATA_DIR"];
+      } else {
+        process.env["MONKEYTYPE_TUI_DATA_DIR"] = oldDataDir;
+      }
+    }
+
+    expect(historyOut.output()).toContain("english-words");
+    expect(historyOut.output()).not.toContain("spanish-words");
+    expect(detailOut.output()).toContain("pb yes");
+    expect(detailOut.output()).toContain("duration 30.00s");
+    expect(detailOut.output()).toContain("terminal xterm-256color 100x40");
+  });
 });
+
+function createBufferedStream(): NodeJS.WriteStream & { output: () => string } {
+  let output = "";
+  return {
+    isTTY: false,
+    write(chunk: string | Uint8Array): boolean {
+      output += chunk.toString();
+      return true;
+    },
+    output: () => output,
+  } as NodeJS.WriteStream & { output: () => string };
+}
+
+function fixedIds(ids: string[]): () => string {
+  let index = 0;
+  return () => ids[index++] ?? `result-${index}`;
+}
+
+function fixedDates(): () => Date {
+  let second = 0;
+  return () => new Date(Date.UTC(2026, 5, 23, 0, 0, second++));
+}
+
+function result(overrides: Partial<TypingResult> = {}): TypingResult {
+  return {
+    wpm: 70,
+    rawWpm: 72,
+    accuracy: 98,
+    consistency: 90,
+    keyConsistency: null,
+    durationSeconds: 30,
+    charStats: {
+      correct: 200,
+      incorrect: 2,
+      extra: 1,
+      missed: 0,
+    },
+    charTotal: 203,
+    chartData: {
+      wpm: [70],
+      raw: [72],
+      errors: [2],
+    },
+    mode: "words",
+    mode2: 50,
+    language: "english",
+    punctuation: false,
+    numbers: false,
+    difficulty: "normal",
+    blindMode: false,
+    lazyMode: false,
+    stopOnError: "off",
+    bailedOut: false,
+    invalidReason: null,
+    ...overrides,
+  };
+}

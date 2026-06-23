@@ -13,6 +13,9 @@ import { defaultTuiConfig, type TuiConfig, type TuiMode } from "../config.js";
 export type ParsedTuiArgs = {
   help: boolean;
   selfTest: boolean;
+  history: boolean;
+  historyLimit: number;
+  resultId?: string;
   configPath?: string;
   noConfig: boolean;
   saveConfig: boolean;
@@ -32,6 +35,8 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
   const parsed: ParsedTuiArgs = {
     help: false,
     selfTest: false,
+    history: false,
+    historyLimit: 20,
     noConfig: false,
     saveConfig: false,
     overrides: {},
@@ -47,6 +52,18 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
         break;
       case "--self-test":
         parsed.selfTest = true;
+        break;
+      case "--history":
+        parsed.history = true;
+        break;
+      case "--history-limit":
+        parsed.history = true;
+        parsed.historyLimit = readInteger(arg, next, 1, 500);
+        index++;
+        break;
+      case "--result":
+        parsed.resultId = readRequiredValue(arg, next);
+        index++;
         break;
       case "--config":
         parsed.configPath = readRequiredValue(arg, next);
