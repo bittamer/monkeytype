@@ -10,6 +10,7 @@ export const defaultCoreConfig: CoreConfig = {
   stopOnError: "off",
   blindMode: false,
   lazyMode: false,
+  funboxes: [],
 };
 
 export function createCoreConfig(input: CoreConfigInput = {}): CoreConfig {

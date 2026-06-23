@@ -72,7 +72,14 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
       return;
     }
 
-    if (parsed.history || parsed.resultId !== undefined) {
+    if (
+      parsed.history ||
+      parsed.resultId !== undefined ||
+      parsed.activity ||
+      parsed.xp ||
+      parsed.weakSpots ||
+      parsed.replayResultId !== undefined
+    ) {
       await renderStoredResults(options, parsed);
       return;
     }
@@ -130,6 +137,7 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
         engineOptions,
         config,
         configPath: parsed.noConfig ? null : runtimeConfig.path,
+        resultTags: parsed.resultTags,
         theme,
         stdin: options.stdin,
         stdout: options.stdout,
@@ -160,12 +168,14 @@ function helpText(): string {
     "  monkeytype-tui --quote-length short",
     "  monkeytype-tui --mode custom --custom-text 'one two'",
     "  monkeytype-tui --mode zen",
+    "  monkeytype-tui --funbox capitals,rot13",
     "  monkeytype-tui --theme serika_dark --color-mode truecolor",
     "  monkeytype-tui --compact --max-word-rows 3",
     "  monkeytype-tui --show-config",
     "  monkeytype-tui --export-config config.json",
     "  monkeytype-tui --import-config config.json",
     "  monkeytype-tui --history --mode words --language english",
+    "  monkeytype-tui --activity | --xp | --weak-spots | --replay RESULT_ID",
     "  monkeytype-tui --self-test  Render a completed non-interactive smoke test",
     "",
   ].join("\n");
@@ -176,6 +186,7 @@ async function runInteractive(
     engineOptions: TypingEngineOptions;
     config: TuiConfig;
     configPath: string | null;
+    resultTags: string[];
     theme: AnsiTheme;
     stdin: ReadStream;
     stdout: WriteStream;
@@ -223,6 +234,8 @@ async function runInteractive(
         terminalColumns: options.stdout.columns ?? null,
         terminalRows: options.stdout.rows ?? null,
         practiceWords: practiceWordsFromSnapshot(snapshot),
+        tags: options.resultTags,
+        eventLog: snapshot.eventLog,
       });
       savedResultId = saved.id;
     } catch {
@@ -381,6 +394,22 @@ async function renderStoredResults(
 ): Promise<void> {
   const store = await openResultStore();
   try {
+    if (parsed.activity) {
+      options.stdout.write(renderActivity(store));
+      return;
+    }
+    if (parsed.xp) {
+      options.stdout.write(renderXp(store));
+      return;
+    }
+    if (parsed.weakSpots) {
+      options.stdout.write(renderWeakSpots(store));
+      return;
+    }
+    if (parsed.replayResultId !== undefined) {
+      options.stdout.write(renderReplay(store, parsed.replayResultId));
+      return;
+    }
     if (parsed.resultId !== undefined) {
       const result = store.getResult(parsed.resultId);
       options.stdout.write(renderStoredResult(result));
@@ -392,6 +421,9 @@ async function renderStoredResults(
           limit: parsed.historyLimit,
           mode: parsed.overrides.mode,
           language: parsed.overrides.language,
+          tag: parsed.historyTag,
+          pbOnly: parsed.pbOnly,
+          minWpm: parsed.minWpm,
         }),
       ),
     );
@@ -532,7 +564,7 @@ function renderHistory(results: SavedResult[]): string {
     "",
     ...results.map(
       (saved) =>
-        `${saved.id}  ${saved.createdAt}  ${saved.result.mode} ${saved.result.mode2}  ${saved.result.language}  ${saved.result.wpm.toFixed(2)} wpm  ${saved.result.accuracy.toFixed(2)}%${saved.isPb ? "  PB" : ""}`,
+        `${saved.id}  ${saved.createdAt}  ${saved.result.mode} ${saved.result.mode2}  ${saved.result.language}  ${saved.result.wpm.toFixed(2)} wpm  ${saved.result.accuracy.toFixed(2)}%  ${saved.xp} xp${saved.isPb ? "  PB" : ""}${saved.tags.length > 0 ? `  #${saved.tags.join(" #")}` : ""}`,
     ),
     "",
   ].join("\n");
@@ -555,11 +587,82 @@ function renderStoredResult(saved: SavedResult | null): string {
     `consistency ${result.consistency.toFixed(2)}  key ${result.keyConsistency?.toFixed(2) ?? "n/a"}  duration ${result.durationSeconds.toFixed(2)}s`,
     `chars ${result.charStats.correct}/${result.charStats.incorrect}/${result.charStats.extra}/${result.charStats.missed}`,
     `pb ${saved.isPb ? "yes" : "no"}`,
+    `xp ${saved.xp}`,
+    `tags ${saved.tags.length > 0 ? saved.tags.join(", ") : "none"}`,
+    `funbox ${result.funboxes.length > 0 ? result.funboxes.join(", ") : "none"}`,
     `terminal ${saved.terminal ?? "unknown"} ${saved.terminalColumns ?? "?"}x${saved.terminalRows ?? "?"}`,
     "",
     chart,
     "",
   ].join("\n");
+}
+
+function renderActivity(store: ResultStore): string {
+  const stats = store.getLocalStats();
+  const days = store.listActivityDays(30);
+  return [
+    "Monkeytype TUI Activity",
+    "",
+    `tests ${stats.totalTests}  xp ${stats.totalXp}  active days ${stats.activeDays}`,
+    `streak ${stats.currentStreak}  best ${stats.bestStreak}  last ${stats.lastActivityDay ?? "none"}`,
+    "",
+    ...days.map(
+      (day) =>
+        `${day.day}  ${day.testCount} tests  ${day.seconds.toFixed(0)}s  ${day.xp} xp`,
+    ),
+    "",
+  ].join("\n");
+}
+
+function renderXp(store: ResultStore): string {
+  const stats = store.getLocalStats();
+  const events = store.listXpEvents(20);
+  return [
+    "Monkeytype TUI XP",
+    "",
+    `total ${stats.totalXp}  streak ${stats.currentStreak}/${stats.bestStreak}`,
+    "",
+    ...events.map(
+      (event) =>
+        `${event.createdAt}  ${event.resultId}  ${event.xp} xp  ${event.reason}`,
+    ),
+    "",
+  ].join("\n");
+}
+
+function renderWeakSpots(store: ResultStore): string {
+  const weak = store.getWeakWords(20);
+  if (weak.length === 0) return "No weak spots yet.\n";
+  return [
+    "Monkeytype TUI Weak Spots",
+    "",
+    ...weak.map((word) => `${word.word}  ${word.misses}`),
+    "",
+  ].join("\n");
+}
+
+function renderReplay(store: ResultStore, resultId: string): string {
+  const events = store.getReplayEvents(resultId);
+  if (events.length === 0) return "No replay events.\n";
+  return [
+    "Monkeytype TUI Replay",
+    "",
+    ...events.slice(0, 80).map((event) => replayLine(event)),
+    "",
+  ].join("\n");
+}
+
+function replayLine(event: unknown): string {
+  if (typeof event !== "object" || event === null) return String(event);
+  const data = event as Record<string, unknown>;
+  const at = typeof data["at"] === "number" ? data["at"] : 0;
+  const type = typeof data["type"] === "string" ? data["type"] : "event";
+  const text = typeof data["text"] === "string" ? ` ${data["text"]}` : "";
+  const correct =
+    typeof data["correct"] === "boolean"
+      ? ` ${data["correct"] ? "ok" : "miss"}`
+      : "";
+  return `${at.toFixed(0)}ms  ${type}${text}${correct}`;
 }
 
 function parseArgsOrExit(options: SpikeTuiOptions): ParsedTuiArgs | null {

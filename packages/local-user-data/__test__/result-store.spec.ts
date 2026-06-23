@@ -215,6 +215,66 @@ describe("result store", () => {
 
     store.close();
   });
+
+  it("tracks tags, XP, activity, streaks, replay and weak words", async () => {
+    const store = await openResultStore({
+      databasePath: await tempDb(),
+      now: dates([
+        new Date(Date.UTC(2026, 5, 22, 12)),
+        new Date(Date.UTC(2026, 5, 23, 12)),
+      ]),
+      id: sequenceIds(),
+    });
+
+    const first = store.saveResult(
+      result({ durationSeconds: 30, accuracy: 100, funboxes: ["rot13"] }),
+      {
+        tags: ["daily", "quote", "daily"],
+        practiceWords: ["alpha", "beta"],
+        eventLog: [{ type: "inputAccepted", at: 100, text: "a" }],
+      },
+    );
+    const second = store.saveResult(
+      result({ durationSeconds: 20, funboxes: ["rot13"] }),
+      {
+        tags: ["daily"],
+        practiceWords: ["alpha"],
+      },
+    );
+
+    expect(first.xp).toBe(45);
+    expect(store.listResults({ tag: "daily" })).toHaveLength(2);
+    expect(store.listResults({ pbOnly: true })).toHaveLength(1);
+    expect(store.listResults({ minWpm: 81 })).toHaveLength(0);
+    expect(store.getResult(first.id)?.tags).toEqual(["daily", "quote"]);
+    expect(store.listTags()).toEqual([
+      { name: "daily", resultCount: 2 },
+      { name: "quote", resultCount: 1 },
+    ]);
+    expect(store.getReplayEvents(first.id)).toEqual([
+      { type: "inputAccepted", at: 100, text: "a" },
+    ]);
+    expect(store.getWeakWords()).toEqual([
+      { word: "alpha", misses: 2 },
+      { word: "beta", misses: 1 },
+    ]);
+    expect(store.listActivityDays()).toMatchObject([
+      { day: "2026-06-23", testCount: 1, seconds: 20 },
+      { day: "2026-06-22", testCount: 1, seconds: 30, xp: 45 },
+    ]);
+    expect(store.getLocalStats()).toMatchObject({
+      totalTests: 2,
+      totalSeconds: 50,
+      activeDays: 2,
+      currentStreak: 2,
+      bestStreak: 2,
+      lastActivityDay: "2026-06-23",
+    });
+    expect(store.listXpEvents()).toHaveLength(2);
+    expect(second.xp).toBe(25);
+
+    store.close();
+  });
 });
 
 async function tempDb(): Promise<string> {
@@ -230,6 +290,11 @@ function sequenceIds(): () => string {
 function fixedDates(): () => Date {
   let second = 0;
   return () => new Date(Date.UTC(2026, 5, 23, 0, 0, second++));
+}
+
+function dates(values: Date[]): () => Date {
+  let index = 0;
+  return () => values[index++] ?? (values.at(-1) as Date);
 }
 
 function result(overrides: Partial<TypingResult> = {}): TypingResult {
@@ -260,6 +325,7 @@ function result(overrides: Partial<TypingResult> = {}): TypingResult {
     difficulty: "normal",
     blindMode: false,
     lazyMode: false,
+    funboxes: [],
     stopOnError: "off",
     bailedOut: false,
     invalidReason: null,

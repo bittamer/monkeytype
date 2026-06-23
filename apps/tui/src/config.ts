@@ -30,6 +30,7 @@ export type TuiConfig = {
   stopOnError: CoreConfig["stopOnError"];
   blindMode: boolean;
   lazyMode: boolean;
+  funboxes: string[];
   quickRestart: QuickRestart;
   theme: string;
   layout: string;
@@ -82,6 +83,7 @@ export const defaultTuiConfig: TuiConfig = {
   stopOnError: "off",
   blindMode: false,
   lazyMode: false,
+  funboxes: [],
   quickRestart: "tab",
   theme: "serika_dark",
   layout: "default",
@@ -237,6 +239,7 @@ export function normalizeTuiConfig(value: unknown): TuiConfig {
     ),
     blindMode: readBoolean(value["blindMode"], defaultTuiConfig.blindMode),
     lazyMode: readBoolean(value["lazyMode"], defaultTuiConfig.lazyMode),
+    funboxes: readStringList(value["funboxes"]),
     quickRestart: readEnum(
       value["quickRestart"],
       ["off", "esc", "tab", "enter"],
@@ -336,6 +339,18 @@ function readBoolean(value: unknown, fallback: boolean): boolean {
 
 function readString(value: unknown, fallback: string): string {
   return typeof value === "string" && value.length > 0 ? value : fallback;
+}
+
+function readStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [
+    ...new Set(
+      value
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  ].slice(0, 20);
 }
 
 function readNullableString(value: unknown): string | null {

@@ -1,5 +1,6 @@
 export { TypingEngine } from "@monkeytype/typing-core";
 export * from "./config.js";
+export * from "./modes/funbox.js";
 export * from "./modes/options.js";
 export * from "./screens/result-chart.js";
 export * from "./screens/result.js";

@@ -244,6 +244,26 @@ describe("TUI asset options", () => {
     expect(parseTuiArgs(["--favorite-quote", "12"])).toMatchObject({
       favoriteQuoteId: 12,
     });
+    expect(parseTuiArgs(["--funbox", "capitals,rot13"])).toMatchObject({
+      overrides: { funboxes: ["capitals", "rot13"] },
+    });
+    expect(parseTuiArgs(["--tag", "daily,practice"])).toMatchObject({
+      history: true,
+      historyTag: "daily,practice",
+      resultTags: [],
+    });
+    expect(parseTuiArgs(["--result-tag", "daily,practice"])).toMatchObject({
+      resultTags: ["daily", "practice"],
+    });
+    expect(parseTuiArgs(["--activity"])).toMatchObject({ activity: true });
+    expect(parseTuiArgs(["--xp"])).toMatchObject({ xp: true });
+    expect(parseTuiArgs(["--weak-spots"])).toMatchObject({ weakSpots: true });
+    expect(parseTuiArgs(["--replay", "result-1"])).toMatchObject({
+      replayResultId: "result-1",
+    });
+    expect(() => parseTuiArgs(["--funbox", "mirror"])).toThrow(
+      "Unsupported terminal funbox: mirror",
+    );
   });
 
   it("parses config import and export flags", () => {
@@ -276,6 +296,19 @@ describe("TUI asset options", () => {
       mode2: 3,
       language: "english_1k",
     });
+  });
+
+  it("applies terminal funboxes to generated words", async () => {
+    const options = await resolveEngineOptions({
+      ...defaultTuiConfig,
+      mode: "words",
+      words: 2,
+      language: "english",
+      funboxes: ["capitals", "rot13"],
+    });
+
+    expect(options.config?.funboxes).toEqual(["capitals", "rot13"]);
+    expect(options.words?.slice(0, 2)).toEqual(["Gur", "Or"]);
   });
 
   it("resolves time mode into an expanded language word set", async () => {
@@ -467,6 +500,69 @@ describe("TUI asset options", () => {
     expect(detailOut.output()).toContain("terminal xterm-256color 100x40");
   });
 
+  it("renders local activity, XP, weak spots and replay", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
+    const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
+    process.env["MONKEYTYPE_TUI_DATA_DIR"] = dataDir;
+    const store = await openResultStore({
+      id: fixedIds(["activity-result"]),
+      now: fixedDates(),
+    });
+    store.saveResult(result({ accuracy: 100, durationSeconds: 30 }), {
+      tags: ["daily"],
+      practiceWords: ["missed"],
+      eventLog: [{ type: "inputAccepted", at: 10, text: "m", correct: true }],
+    });
+    store.close();
+    const activityOut = createBufferedStream();
+    const xpOut = createBufferedStream();
+    const weakOut = createBufferedStream();
+    const replayOut = createBufferedStream();
+
+    try {
+      await runSpikeTui({
+        argv: ["--activity"],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: activityOut,
+        stderr: createBufferedStream(),
+        now: () => 0,
+      });
+      await runSpikeTui({
+        argv: ["--xp"],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: xpOut,
+        stderr: createBufferedStream(),
+        now: () => 0,
+      });
+      await runSpikeTui({
+        argv: ["--weak-spots"],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: weakOut,
+        stderr: createBufferedStream(),
+        now: () => 0,
+      });
+      await runSpikeTui({
+        argv: ["--replay", "activity-result"],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: replayOut,
+        stderr: createBufferedStream(),
+        now: () => 0,
+      });
+    } finally {
+      if (oldDataDir === undefined) {
+        delete process.env["MONKEYTYPE_TUI_DATA_DIR"];
+      } else {
+        process.env["MONKEYTYPE_TUI_DATA_DIR"] = oldDataDir;
+      }
+    }
+
+    expect(activityOut.output()).toContain("Monkeytype TUI Activity");
+    expect(activityOut.output()).toContain("streak 1");
+    expect(xpOut.output()).toContain("40 xp");
+    expect(weakOut.output()).toContain("missed  1");
+    expect(replayOut.output()).toContain("inputAccepted m ok");
+  });
+
   it("saves and lists custom text through the CLI facade", async () => {
     const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
     const filePath = path.join(dataDir, "custom.txt");
@@ -613,6 +709,7 @@ function result(overrides: Partial<TypingResult> = {}): TypingResult {
     difficulty: "normal",
     blindMode: false,
     lazyMode: false,
+    funboxes: [],
     stopOnError: "off",
     bailedOut: false,
     invalidReason: null,

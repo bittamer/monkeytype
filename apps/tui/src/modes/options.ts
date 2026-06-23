@@ -17,6 +17,11 @@ import {
   type TuiConfig,
   type TuiMode,
 } from "../config.js";
+import {
+  applyTerminalFunboxes,
+  normalizeTerminalFunboxes,
+  parseTerminalFunboxes,
+} from "./funbox.js";
 
 export type ParsedTuiArgs = {
   help: boolean;
@@ -24,6 +29,14 @@ export type ParsedTuiArgs = {
   history: boolean;
   historyLimit: number;
   resultId?: string;
+  historyTag?: string;
+  pbOnly: boolean;
+  minWpm?: number;
+  resultTags: string[];
+  activity: boolean;
+  xp: boolean;
+  weakSpots: boolean;
+  replayResultId?: string;
   listCustomTexts: boolean;
   deleteCustomTextName?: string;
   customTextFile?: string;
@@ -55,6 +68,11 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
     selfTest: false,
     history: false,
     historyLimit: 20,
+    pbOnly: false,
+    resultTags: [],
+    activity: false,
+    xp: false,
+    weakSpots: false,
     listCustomTexts: false,
     favoriteQuotes: false,
     showConfig: false,
@@ -84,6 +102,37 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
         break;
       case "--result":
         parsed.resultId = readRequiredValue(arg, next);
+        index++;
+        break;
+      case "--tag":
+        parsed.historyTag = readRequiredValue(arg, next);
+        parsed.history = true;
+        index++;
+        break;
+      case "--result-tag":
+        parsed.resultTags.push(...readTags(readRequiredValue(arg, next)));
+        index++;
+        break;
+      case "--pb-only":
+        parsed.pbOnly = true;
+        parsed.history = true;
+        break;
+      case "--min-wpm":
+        parsed.minWpm = readInteger(arg, next, 0, 1_000);
+        parsed.history = true;
+        index++;
+        break;
+      case "--activity":
+        parsed.activity = true;
+        break;
+      case "--xp":
+        parsed.xp = true;
+        break;
+      case "--weak-spots":
+        parsed.weakSpots = true;
+        break;
+      case "--replay":
+        parsed.replayResultId = readRequiredValue(arg, next);
         index++;
         break;
       case "--list-custom-texts":
@@ -220,6 +269,13 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
       case "--no-punctuation":
         parsed.overrides.punctuation = false;
         break;
+      case "--funbox":
+        parsed.overrides.funboxes = readFunboxes(readRequiredValue(arg, next));
+        index++;
+        break;
+      case "--no-funbox":
+        parsed.overrides.funboxes = [];
+        break;
       case "--numbers":
         parsed.overrides.numbers = true;
         break;
@@ -250,6 +306,7 @@ export async function resolveEngineOptions(
   context: { resultStore?: ResultStore } = {},
 ): Promise<TypingEngineOptions> {
   const coreConfig = coreConfigFromTui(config);
+  const funboxes = normalizeTerminalFunboxes(config.funboxes);
   if (config.mode === "quote") {
     const language = quoteLanguageFromLanguage(config.language);
     const quote =
@@ -262,12 +319,17 @@ export async function resolveEngineOptions(
               lengthGroup: config.quoteLength,
               seed: 0,
             });
+    const generated = applyTerminalFunboxes({
+      words: wordsFromText(quote.text),
+      targetText: quote.text,
+      funboxes,
+    });
     return {
       generated: {
-        words: wordsFromText(quote.text),
+        words: generated.words,
         source: "quote",
         quoteId: quote.id,
-        targetText: quote.text,
+        targetText: generated.targetText,
       },
       config: {
         ...coreConfig,
@@ -280,10 +342,15 @@ export async function resolveEngineOptions(
 
   if (config.mode === "custom") {
     const custom = await resolveCustomText(config, context.resultStore);
+    const generated = applyTerminalFunboxes({
+      words: wordsFromText(custom.text),
+      targetText: custom.text,
+      funboxes,
+    });
     return {
       generated: {
-        words: wordsFromText(custom.text),
-        targetText: custom.text,
+        words: generated.words,
+        targetText: generated.targetText,
         source: custom.source,
       },
       config: {
@@ -312,8 +379,20 @@ export async function resolveEngineOptions(
   const language = await loadLanguage(config.language);
   const count =
     config.mode === "time" ? timeWordCount(config.time) : config.words;
-  return {
+  const generated = applyTerminalFunboxes({
     words: repeatWords(language.words, count),
+    funboxes,
+  });
+  return {
+    words: generated.words,
+    generated:
+      generated.targetText === undefined
+        ? undefined
+        : {
+            words: generated.words,
+            targetText: generated.targetText,
+            source: "static",
+          },
     config: {
       ...coreConfig,
       mode: config.mode,
@@ -341,6 +420,7 @@ function coreConfigFromTui(config: TuiConfig): CoreConfigInput {
     stopOnError: config.stopOnError,
     blindMode: config.blindMode,
     lazyMode: config.lazyMode,
+    funboxes: normalizeTerminalFunboxes(config.funboxes),
   };
 }
 
@@ -381,6 +461,27 @@ function readColorMode(value: string | undefined): ColorMode {
     return colorMode;
   }
   throw new CliArgumentError(`Invalid color mode: ${colorMode}`);
+}
+
+function readTags(value: string): string[] {
+  return [
+    ...new Set(
+      value
+        .split(",")
+        .map((tag) => tag.trim())
+        .filter(Boolean),
+    ),
+  ];
+}
+
+function readFunboxes(value: string): string[] {
+  try {
+    return parseTerminalFunboxes(value);
+  } catch (error) {
+    throw new CliArgumentError(
+      error instanceof Error ? error.message : String(error),
+    );
+  }
 }
 
 async function quoteById(

@@ -15,6 +15,8 @@ export type ResultContext = {
   terminalColumns?: number | null;
   terminalRows?: number | null;
   practiceWords?: string[];
+  tags?: string[];
+  eventLog?: unknown[];
 };
 
 export type SavedResult = {
@@ -25,12 +27,17 @@ export type SavedResult = {
   terminal: string | null;
   terminalColumns: number | null;
   terminalRows: number | null;
+  tags: string[];
+  xp: number;
 };
 
 export type ResultListOptions = {
   limit?: number;
   mode?: TypingResult["mode"];
   language?: string;
+  tag?: string;
+  pbOnly?: boolean;
+  minWpm?: number;
 };
 
 export type PersonalBest = {
@@ -53,6 +60,40 @@ export type FavoriteQuote = {
   language: string;
   quoteId: number;
   createdAt: string;
+};
+
+export type SavedTag = {
+  name: string;
+  resultCount: number;
+};
+
+export type ActivityDay = {
+  day: string;
+  testCount: number;
+  seconds: number;
+  xp: number;
+};
+
+export type LocalStats = {
+  totalTests: number;
+  totalSeconds: number;
+  totalXp: number;
+  activeDays: number;
+  currentStreak: number;
+  bestStreak: number;
+  lastActivityDay: string | null;
+};
+
+export type XpEvent = {
+  resultId: string;
+  xp: number;
+  reason: string;
+  createdAt: string;
+};
+
+export type WeakWord = {
+  word: string;
+  misses: number;
 };
 
 export class ResultStore {
@@ -82,6 +123,8 @@ export class ResultStore {
     const createdAt = this.now().toISOString();
     const pbKey = personalBestKey(result);
     let isPb = false;
+    let xp = 0;
+    const tags = normalizeTags(context.tags ?? []);
 
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -92,6 +135,9 @@ export class ResultStore {
         (result.wpm === currentPb.wpm && result.accuracy > currentPb.accuracy);
       insertResult(this.db, id, createdAt, result, context);
       replacePracticeWords(this.db, id, context.practiceWords ?? []);
+      replaceResultTags(this.db, id, tags);
+      replaceReplayEvents(this.db, id, context.eventLog ?? []);
+      xp = recordActivityAndXp(this.db, id, result, createdAt);
       if (isPb) {
         upsertPersonalBest(this.db, pbKey, id, result, createdAt);
       }
@@ -109,6 +155,8 @@ export class ResultStore {
       terminal: context.terminal ?? null,
       terminalColumns: context.terminalColumns ?? null,
       terminalRows: context.terminalRows ?? null,
+      tags,
+      xp,
     };
   }
 
@@ -124,6 +172,28 @@ export class ResultStore {
       conditions.push("language = ?");
       params.push(options.language);
     }
+    if (options.tag !== undefined) {
+      conditions.push(`
+        EXISTS (
+          SELECT 1 FROM result_tags
+          WHERE result_tags.result_id = results.id
+            AND result_tags.tag = ?
+        )
+      `);
+      params.push(normalizeName(options.tag, "tag"));
+    }
+    if (options.pbOnly === true) {
+      conditions.push(`
+        EXISTS (
+          SELECT 1 FROM personal_bests
+          WHERE personal_bests.result_id = results.id
+        )
+      `);
+    }
+    if (options.minWpm !== undefined) {
+      conditions.push("wpm >= ?");
+      params.push(options.minWpm);
+    }
     const where =
       conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     const rows = this.db
@@ -133,7 +203,18 @@ export class ResultStore {
             EXISTS (
               SELECT 1 FROM personal_bests
               WHERE personal_bests.result_id = results.id
-            ) AS is_pb
+            ) AS is_pb,
+            (
+              SELECT group_concat(tag, char(31))
+              FROM result_tags
+              WHERE result_tags.result_id = results.id
+            ) AS tags_joined,
+            (
+              SELECT xp
+              FROM xp_events
+              WHERE xp_events.result_id = results.id
+              LIMIT 1
+            ) AS xp
           FROM results
           ${where}
           ORDER BY created_at DESC, id DESC
@@ -152,7 +233,18 @@ export class ResultStore {
             EXISTS (
               SELECT 1 FROM personal_bests
               WHERE personal_bests.result_id = results.id
-            ) AS is_pb
+            ) AS is_pb,
+            (
+              SELECT group_concat(tag, char(31))
+              FROM result_tags
+              WHERE result_tags.result_id = results.id
+            ) AS tags_joined,
+            (
+              SELECT xp
+              FROM xp_events
+              WHERE xp_events.result_id = results.id
+              LIMIT 1
+            ) AS xp
           FROM results
           WHERE id = ?
         `,
@@ -304,6 +396,127 @@ export class ResultStore {
       .map((row) => assertString((row as Record<string, unknown>)["word"]));
   }
 
+  public listTags(): SavedTag[] {
+    return this.db
+      .prepare(
+        `
+          SELECT tag, count(*) AS result_count
+          FROM result_tags
+          GROUP BY tag
+          ORDER BY result_count DESC, tag ASC
+        `,
+      )
+      .all()
+      .map((row) => {
+        const data = row as Record<string, unknown>;
+        return {
+          name: assertString(data["tag"]),
+          resultCount: assertNumber(data["result_count"]),
+        };
+      });
+  }
+
+  public setResultTags(resultId: string, tags: string[]): string[] {
+    const normalized = normalizeTags(tags);
+    replaceResultTags(this.db, resultId, normalized);
+    return normalized;
+  }
+
+  public listActivityDays(limit = 30): ActivityDay[] {
+    return this.db
+      .prepare(
+        `
+          SELECT *
+          FROM activity_days
+          ORDER BY day DESC
+          LIMIT ?
+        `,
+      )
+      .all(Math.min(Math.max(limit, 1), 500))
+      .map((row) => rowToActivityDay(row));
+  }
+
+  public listXpEvents(limit = 20): XpEvent[] {
+    return this.db
+      .prepare(
+        `
+          SELECT *
+          FROM xp_events
+          ORDER BY created_at DESC, result_id DESC
+          LIMIT ?
+        `,
+      )
+      .all(Math.min(Math.max(limit, 1), 500))
+      .map((row) => rowToXpEvent(row));
+  }
+
+  public getLocalStats(): LocalStats {
+    const totals = this.db
+      .prepare(
+        `
+          SELECT
+            count(*) AS total_tests,
+            coalesce(sum(duration_seconds), 0) AS total_seconds
+          FROM results
+        `,
+      )
+      .get() as Record<string, unknown>;
+    const activity = this.db
+      .prepare(
+        `
+          SELECT
+            coalesce(sum(xp), 0) AS total_xp,
+            count(*) AS active_days
+          FROM activity_days
+        `,
+      )
+      .get() as Record<string, unknown>;
+    const streak = this.db
+      .prepare("SELECT * FROM streak_state WHERE id = 1")
+      .get() as Record<string, unknown> | undefined;
+    return {
+      totalTests: assertNumber(totals["total_tests"]),
+      totalSeconds: assertNumber(totals["total_seconds"]),
+      totalXp: assertNumber(activity["total_xp"]),
+      activeDays: assertNumber(activity["active_days"]),
+      currentStreak:
+        streak === undefined ? 0 : assertNumber(streak["current_streak"]),
+      bestStreak:
+        streak === undefined ? 0 : assertNumber(streak["best_streak"]),
+      lastActivityDay:
+        streak === undefined ? null : nullableString(streak["last_day"]),
+    };
+  }
+
+  public getReplayEvents(resultId: string): unknown[] {
+    const row = this.db
+      .prepare("SELECT event_log_json FROM result_replays WHERE result_id = ?")
+      .get(resultId) as Record<string, unknown> | undefined;
+    if (row === undefined) return [];
+    return JSON.parse(assertString(row["event_log_json"])) as unknown[];
+  }
+
+  public getWeakWords(limit = 20): WeakWord[] {
+    return this.db
+      .prepare(
+        `
+          SELECT word, count(*) AS misses
+          FROM result_practice_words
+          GROUP BY word
+          ORDER BY misses DESC, word ASC
+          LIMIT ?
+        `,
+      )
+      .all(Math.min(Math.max(limit, 1), 500))
+      .map((row) => {
+        const data = row as Record<string, unknown>;
+        return {
+          word: assertString(data["word"]),
+          misses: assertNumber(data["misses"]),
+        };
+      });
+  }
+
   private latestPracticeResultId(): string | null {
     const row = this.db
       .prepare(
@@ -347,6 +560,9 @@ export function personalBestKey(result: TypingResult): string {
     result.blindMode ? "blind" : "sighted",
     result.lazyMode ? "lazy" : "strict",
     result.stopOnError,
+    result.funboxes.length > 0
+      ? [...result.funboxes].sort().join("+")
+      : "no-funbox",
   ].join(":");
 }
 
@@ -452,6 +668,46 @@ function applyV1Schema(db: DatabaseSync): void {
     INSERT OR IGNORE INTO schema_migrations(version, applied_at)
       VALUES (2, datetime('now'));
   `);
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS result_tags (
+      result_id TEXT NOT NULL REFERENCES results(id) ON DELETE CASCADE,
+      tag TEXT NOT NULL,
+      PRIMARY KEY(result_id, tag)
+    );
+
+    CREATE INDEX IF NOT EXISTS result_tags_tag_idx
+      ON result_tags(tag);
+
+    CREATE TABLE IF NOT EXISTS activity_days (
+      day TEXT PRIMARY KEY,
+      test_count INTEGER NOT NULL,
+      seconds REAL NOT NULL,
+      xp INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS xp_events (
+      result_id TEXT PRIMARY KEY REFERENCES results(id) ON DELETE CASCADE,
+      xp INTEGER NOT NULL,
+      reason TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS streak_state (
+      id INTEGER PRIMARY KEY CHECK(id = 1),
+      current_streak INTEGER NOT NULL,
+      best_streak INTEGER NOT NULL,
+      last_day TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS result_replays (
+      result_id TEXT PRIMARY KEY REFERENCES results(id) ON DELETE CASCADE,
+      event_log_json TEXT NOT NULL
+    );
+
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+      VALUES (3, datetime('now'));
+  `);
 }
 
 function validateV1Schema(db: DatabaseSync): void {
@@ -510,6 +766,26 @@ function validateV1Schema(db: DatabaseSync): void {
     "position",
     "word",
   ]);
+  assertTableColumns(db, "result_tags", ["result_id", "tag"]);
+  assertTableColumns(db, "activity_days", [
+    "day",
+    "test_count",
+    "seconds",
+    "xp",
+  ]);
+  assertTableColumns(db, "xp_events", [
+    "result_id",
+    "xp",
+    "reason",
+    "created_at",
+  ]);
+  assertTableColumns(db, "streak_state", [
+    "id",
+    "current_streak",
+    "best_streak",
+    "last_day",
+  ]);
+  assertTableColumns(db, "result_replays", ["result_id", "event_log_json"]);
 }
 
 function assertTableColumns(
@@ -519,7 +795,12 @@ function assertTableColumns(
     | "personal_bests"
     | "custom_texts"
     | "favorite_quotes"
-    | "result_practice_words",
+    | "result_practice_words"
+    | "result_tags"
+    | "activity_days"
+    | "xp_events"
+    | "streak_state"
+    | "result_replays",
   requiredColumns: string[],
 ): void {
   const rows = db.prepare(`PRAGMA table_info(${table})`).all();
@@ -548,6 +829,113 @@ function replacePracticeWords(
   [...new Set(words.map((word) => word.trim()).filter(Boolean))]
     .slice(0, 200)
     .forEach((word, position) => insert.run(resultId, position, word));
+}
+
+function replaceResultTags(
+  db: DatabaseSync,
+  resultId: string,
+  tags: string[],
+): void {
+  db.prepare("DELETE FROM result_tags WHERE result_id = ?").run(resultId);
+  const insert = db.prepare(
+    "INSERT INTO result_tags(result_id, tag) VALUES (?, ?)",
+  );
+  normalizeTags(tags).forEach((tag) => insert.run(resultId, tag));
+}
+
+function replaceReplayEvents(
+  db: DatabaseSync,
+  resultId: string,
+  eventLog: unknown[],
+): void {
+  db.prepare("DELETE FROM result_replays WHERE result_id = ?").run(resultId);
+  if (eventLog.length === 0) return;
+  db.prepare(
+    "INSERT INTO result_replays(result_id, event_log_json) VALUES (?, ?)",
+  ).run(resultId, JSON.stringify(eventLog.slice(0, 5_000)));
+}
+
+function recordActivityAndXp(
+  db: DatabaseSync,
+  resultId: string,
+  result: TypingResult,
+  createdAt: string,
+): number {
+  const xp = xpForResult(result);
+  const day = createdAt.slice(0, 10);
+  db.prepare(
+    `
+      INSERT INTO activity_days(day, test_count, seconds, xp)
+      VALUES (?, 1, ?, ?)
+      ON CONFLICT(day) DO UPDATE SET
+        test_count = test_count + 1,
+        seconds = seconds + excluded.seconds,
+        xp = xp + excluded.xp
+    `,
+  ).run(day, result.durationSeconds, xp);
+  db.prepare(
+    `
+      INSERT INTO xp_events(result_id, xp, reason, created_at)
+      VALUES (?, ?, ?, ?)
+    `,
+  ).run(resultId, xp, xpReason(result), createdAt);
+  updateStreak(db, day);
+  return xp;
+}
+
+function xpForResult(result: TypingResult): number {
+  const optionBonus =
+    (result.punctuation ? 3 : 0) +
+    (result.numbers ? 3 : 0) +
+    (result.funboxes.length > 0 ? 5 : 0);
+  return Math.max(
+    Math.floor(result.durationSeconds) +
+      (result.accuracy >= 100 ? 10 : 0) +
+      (result.mode === "quote" ? 5 : 0) +
+      optionBonus,
+    0,
+  );
+}
+
+function xpReason(result: TypingResult): string {
+  const reasons = ["duration"];
+  if (result.accuracy >= 100) reasons.push("accuracy");
+  if (result.mode === "quote") reasons.push("quote");
+  if (result.punctuation) reasons.push("punctuation");
+  if (result.numbers) reasons.push("numbers");
+  if (result.funboxes.length > 0) reasons.push("funbox");
+  return reasons.join(",");
+}
+
+function updateStreak(db: DatabaseSync, day: string): void {
+  const row = db.prepare("SELECT * FROM streak_state WHERE id = 1").get() as
+    | Record<string, unknown>
+    | undefined;
+  const lastDay = row === undefined ? null : nullableString(row["last_day"]);
+  const current = row === undefined ? 0 : assertNumber(row["current_streak"]);
+  const best = row === undefined ? 0 : assertNumber(row["best_streak"]);
+  const nextCurrent =
+    lastDay === day
+      ? current
+      : previousUtcDay(day) === lastDay
+        ? current + 1
+        : 1;
+  db.prepare(
+    `
+      INSERT INTO streak_state(id, current_streak, best_streak, last_day)
+      VALUES (1, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        current_streak = excluded.current_streak,
+        best_streak = excluded.best_streak,
+        last_day = excluded.last_day
+    `,
+  ).run(nextCurrent, Math.max(best, nextCurrent), day);
+}
+
+function previousUtcDay(day: string): string {
+  const date = new Date(`${day}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
 }
 
 function isValidForStorage(result: TypingResult): boolean {
@@ -632,6 +1020,7 @@ function upsertPersonalBest(
 function rowToSavedResult(row: unknown): SavedResult {
   const data = row as Record<string, unknown>;
   const result = JSON.parse(assertString(data["result_json"])) as TypingResult;
+  result.funboxes ??= [];
   return {
     id: assertString(data["id"]),
     createdAt: assertString(data["created_at"]),
@@ -640,6 +1029,8 @@ function rowToSavedResult(row: unknown): SavedResult {
     terminal: nullableString(data["terminal"]),
     terminalColumns: nullableNumber(data["terminal_columns"]),
     terminalRows: nullableNumber(data["terminal_rows"]),
+    tags: tagsFromJoined(data["tags_joined"]),
+    xp: nullableNumber(data["xp"]) ?? 0,
   };
 }
 
@@ -672,6 +1063,42 @@ function rowToFavoriteQuote(row: unknown): FavoriteQuote {
     quoteId: assertNumber(data["quote_id"]),
     createdAt: assertString(data["created_at"]),
   };
+}
+
+function rowToActivityDay(row: unknown): ActivityDay {
+  const data = row as Record<string, unknown>;
+  return {
+    day: assertString(data["day"]),
+    testCount: assertNumber(data["test_count"]),
+    seconds: assertNumber(data["seconds"]),
+    xp: assertNumber(data["xp"]),
+  };
+}
+
+function rowToXpEvent(row: unknown): XpEvent {
+  const data = row as Record<string, unknown>;
+  return {
+    resultId: assertString(data["result_id"]),
+    xp: assertNumber(data["xp"]),
+    reason: assertString(data["reason"]),
+    createdAt: assertString(data["created_at"]),
+  };
+}
+
+function tagsFromJoined(value: unknown): string[] {
+  if (value === null || value === undefined) return [];
+  return assertString(value).split("\u001f").filter(Boolean);
+}
+
+function normalizeTags(tags: string[]): string[] {
+  return [
+    ...new Set(
+      tags
+        .map((tag) => tag.trim())
+        .filter(Boolean)
+        .map((tag) => tag.slice(0, 40)),
+    ),
+  ].slice(0, 20);
 }
 
 function normalizeName(value: string, label: string): string {

@@ -385,6 +385,7 @@ function coreConfigFromTui(
     stopOnError: config.stopOnError,
     blindMode: config.blindMode,
     lazyMode: config.lazyMode,
+    funboxes: config.funboxes,
   };
 }
 

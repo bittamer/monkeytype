@@ -21,6 +21,7 @@ export function renderResultScreen(
           `consistency ${result.consistency.toFixed(2)}%  duration ${result.durationSeconds.toFixed(2)}s`,
           `chars ${result.charStats.correct}/${result.charStats.incorrect}/${result.charStats.extra}/${result.charStats.missed}`,
           `mode ${result.mode} ${result.mode2}  ${result.language}`,
+          `funbox ${result.funboxes.length > 0 ? result.funboxes.join(", ") : "none"}`,
           "",
           renderResultChart(result.chartData, options),
           "",

@@ -19,6 +19,7 @@ export type TypingResult = {
   difficulty: CoreConfig["difficulty"];
   blindMode: boolean;
   lazyMode: boolean;
+  funboxes: string[];
   stopOnError: CoreConfig["stopOnError"];
   bailedOut: boolean;
   invalidReason: string | null;

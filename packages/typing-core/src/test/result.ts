@@ -57,6 +57,7 @@ export function buildResult(input: {
     difficulty: input.config.difficulty,
     blindMode: input.config.blindMode,
     lazyMode: input.config.lazyMode,
+    funboxes: [...input.config.funboxes],
     stopOnError: input.config.stopOnError,
     bailedOut: input.bailedOut ?? false,
     invalidReason: input.invalidReason ?? null,
@@ -73,6 +74,7 @@ type TypingResultConfig = Pick<
   | "difficulty"
   | "blindMode"
   | "lazyMode"
+  | "funboxes"
   | "stopOnError"
 >;
 

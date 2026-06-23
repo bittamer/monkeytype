@@ -12,6 +12,7 @@ export type CoreConfig = {
   stopOnError: StopOnError;
   blindMode: boolean;
   lazyMode: boolean;
+  funboxes: string[];
 };
 
 export type CoreConfigInput = Partial<CoreConfig>;

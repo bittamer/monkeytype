@@ -16,6 +16,7 @@ export function renderSettingsScreen(
     `  time           ${config.time}s`,
     `  language       ${config.language}`,
     `  quote length   ${quoteLengthName(config.quoteLength)}`,
+    `  funbox         ${config.funboxes.length > 0 ? config.funboxes.join(", ") : "none"}`,
     "",
     "behavior",
     `  punctuation    ${onOff(config.punctuation)}`,
