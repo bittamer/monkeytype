@@ -1,12 +1,13 @@
 import { TypingEngine } from "@monkeytype/typing-core";
 import { describe, expect, it } from "vitest";
+import { defaultTuiConfig } from "../config.js";
 import {
   createAppState,
   dispatchTerminalEvent,
   tickAppState,
 } from "../state/app-state.js";
 import { stripAnsi } from "../spike/ansi.js";
-import { renderSpike } from "../spike/render.js";
+import { renderApp, renderSpike } from "../spike/render.js";
 
 describe("TUI app state", () => {
   it("routes completed tests to result and restarts from result", () => {
@@ -60,6 +61,49 @@ describe("TUI app state", () => {
     expect(state.screen).toBe("result");
     expect(state.engine.getState().result?.durationSeconds).toBe(1);
   });
+
+  it("opens settings and applies common toggles in-place", () => {
+    const state = createAppState(
+      {
+        words: ["one", "two", "three"],
+        config: { mode: "words", mode2: 3 },
+      },
+      { ...defaultTuiConfig, words: 3 },
+    );
+
+    dispatchTerminalEvent(state, { type: "openSettings", now: 0 });
+    expect(state.screen).toBe("settings");
+
+    dispatchTerminalEvent(state, { type: "insert", text: "p", now: 1_000 });
+    expect(state.config.punctuation).toBe(true);
+    expect(state.engine.getState().config.punctuation).toBe(true);
+
+    dispatchTerminalEvent(state, { type: "insert", text: "+", now: 2_000 });
+    expect(state.config.words).toBe(8);
+    expect(state.engine.getState().config.mode2).toBe(8);
+
+    dispatchTerminalEvent(state, { type: "quit", now: 3_000 });
+    expect(state.screen).toBe("test");
+  });
+
+  it("runs numbered command palette commands", () => {
+    const state = createAppState(
+      {
+        words: ["one", "two", "three"],
+        config: { mode: "words", mode2: 3 },
+      },
+      { ...defaultTuiConfig, words: 3 },
+    );
+
+    dispatchTerminalEvent(state, { type: "openCommandPalette", now: 0 });
+    dispatchTerminalEvent(state, { type: "insert", text: "3", now: 1_000 });
+
+    expect(state.screen).toBe("test");
+    expect(state.config.mode).toBe("words");
+    expect(state.config.words).toBe(25);
+    expect(state.engine.getState().config.mode2).toBe(25);
+    expect(state.engine.getState().words).toHaveLength(25);
+  });
 });
 
 describe("TUI time rendering", () => {
@@ -79,5 +123,30 @@ describe("TUI time rendering", () => {
 
     expect(snapshot.status).toBe("running");
     expect(stripAnsi(rendered)).toContain("time 3s");
+  });
+
+  it("renders settings, help and command palette screens", () => {
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+    );
+
+    dispatchTerminalEvent(state, { type: "openSettings", now: 0 });
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("Settings");
+
+    dispatchTerminalEvent(state, { type: "openHelp", now: 1_000 });
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("terminal notes");
+
+    dispatchTerminalEvent(state, { type: "openCommandPalette", now: 2_000 });
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("Command Palette");
   });
 });

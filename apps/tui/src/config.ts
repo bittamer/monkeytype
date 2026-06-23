@@ -6,6 +6,11 @@ import type { CoreConfig } from "@monkeytype/typing-core";
 export type TuiMode = "words" | "time" | "quote" | "custom" | "zen";
 export type ColorMode = "auto" | "none" | "256" | "truecolor";
 export type QuickRestart = "off" | "esc" | "tab" | "enter";
+export type TuiKeybindings = {
+  help: string;
+  settings: string;
+  commandPalette: string;
+};
 
 export type TuiConfig = {
   mode: TuiMode;
@@ -33,6 +38,7 @@ export type TuiConfig = {
   showCommandHints: boolean;
   confirmQuit: boolean;
   resultSaving: boolean;
+  keybindings: TuiKeybindings;
 };
 
 export type StoredTuiConfig = {
@@ -82,7 +88,21 @@ export const defaultTuiConfig: TuiConfig = {
   showCommandHints: true,
   confirmQuit: true,
   resultSaving: true,
+  keybindings: {
+    help: "f1",
+    settings: "f2",
+    commandPalette: "ctrl+k",
+  },
 };
+
+export function cloneTuiConfig(
+  config: TuiConfig = defaultTuiConfig,
+): TuiConfig {
+  return {
+    ...config,
+    keybindings: { ...config.keybindings },
+  };
+}
 
 export function resolveConfigPath(options: ConfigPathOptions = {}): string {
   if (options.cliPath !== undefined) return path.resolve(options.cliPath);
@@ -117,7 +137,7 @@ export async function loadTuiConfig(
   } catch (error) {
     if (!isNotFoundError(error)) throw error;
     return {
-      config: { ...defaultTuiConfig },
+      config: cloneTuiConfig(),
       path: configPath,
       loaded: false,
       corruptPath: null,
@@ -135,7 +155,7 @@ export async function loadTuiConfig(
     const corruptPath = `${configPath}.corrupt.${Date.now()}`;
     await rename(configPath, corruptPath).catch(() => undefined);
     return {
-      config: { ...defaultTuiConfig },
+      config: cloneTuiConfig(),
       path: configPath,
       loaded: false,
       corruptPath,
@@ -162,7 +182,7 @@ export async function saveTuiConfig(
 }
 
 export function normalizeStoredConfig(value: unknown): TuiConfig {
-  if (!isRecord(value)) return { ...defaultTuiConfig };
+  if (!isRecord(value)) return cloneTuiConfig();
   if (isRecord(value["config"])) {
     return normalizeTuiConfig(value["config"]);
   }
@@ -170,7 +190,7 @@ export function normalizeStoredConfig(value: unknown): TuiConfig {
 }
 
 export function normalizeTuiConfig(value: unknown): TuiConfig {
-  if (!isRecord(value)) return { ...defaultTuiConfig };
+  if (!isRecord(value)) return cloneTuiConfig();
   return {
     mode: readEnum(
       value["mode"],
@@ -241,7 +261,31 @@ export function normalizeTuiConfig(value: unknown): TuiConfig {
       value["resultSaving"],
       defaultTuiConfig.resultSaving,
     ),
+    keybindings: readKeybindings(value["keybindings"]),
   };
+}
+
+function readKeybindings(value: unknown): TuiKeybindings {
+  if (!isRecord(value)) return { ...defaultTuiConfig.keybindings };
+  return {
+    help: readKeybinding(value["help"], defaultTuiConfig.keybindings.help),
+    settings: readKeybinding(
+      value["settings"],
+      defaultTuiConfig.keybindings.settings,
+    ),
+    commandPalette: readKeybinding(
+      value["commandPalette"],
+      defaultTuiConfig.keybindings.commandPalette,
+    ),
+  };
+}
+
+function readKeybinding(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback;
+  const normalized = value.trim().toLowerCase();
+  return /^(ctrl\+[a-z]|f(?:[1-9]|1[0-2]))$/u.test(normalized)
+    ? normalized
+    : fallback;
 }
 
 function readQuoteLength(

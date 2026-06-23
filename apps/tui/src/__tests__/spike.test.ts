@@ -1,4 +1,4 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { openResultStore } from "@monkeytype/local-user-data";
@@ -98,6 +98,23 @@ describe("Phase 0 terminal helpers", () => {
     expect(normalizeKeypress(undefined, { ctrl: true, name: "j" }, 14)).toEqual(
       { type: "insert", text: "\n", now: 14 },
     );
+    expect(normalizeKeypress(undefined, { name: "f1" }, 15)).toEqual({
+      type: "openHelp",
+      now: 15,
+    });
+    expect(normalizeKeypress(undefined, { name: "f2" }, 16)).toEqual({
+      type: "openSettings",
+      now: 16,
+    });
+    expect(normalizeKeypress(undefined, { ctrl: true, name: "k" }, 17)).toEqual(
+      { type: "openCommandPalette", now: 17 },
+    );
+    expect(
+      normalizeKeypress(undefined, { ctrl: true, name: "g" }, 18, {
+        ...defaultTuiConfig.keybindings,
+        settings: "ctrl+g",
+      }),
+    ).toEqual({ type: "openSettings", now: 18 });
   });
 
   it("segments and measures common Unicode text", () => {
@@ -205,6 +222,22 @@ describe("TUI asset options", () => {
     });
     expect(parseTuiArgs(["--favorite-quote", "12"])).toMatchObject({
       favoriteQuoteId: 12,
+    });
+  });
+
+  it("parses config import and export flags", () => {
+    expect(
+      parseTuiArgs([
+        "--export-config",
+        "out.json",
+        "--import-config",
+        "in.json",
+        "--show-config",
+      ]),
+    ).toMatchObject({
+      exportConfigPath: "out.json",
+      importConfigPath: "in.json",
+      showConfig: true,
     });
   });
 
@@ -453,6 +486,54 @@ describe("TUI asset options", () => {
     expect(saveOut.output()).toContain("Custom text saved: file-sample");
     expect(listOut.output()).toContain("file-sample");
     expect(listOut.output()).toContain("3 words");
+  });
+
+  it("exports, imports and prints normalized config through the CLI facade", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-config-"));
+    const exportPath = path.join(dir, "export.json");
+    const configPath = path.join(dir, "config.json");
+    const exportOut = createBufferedStream();
+    const importOut = createBufferedStream();
+    const showOut = createBufferedStream();
+
+    await runSpikeTui({
+      argv: [
+        "--no-config",
+        "--mode",
+        "time",
+        "--time",
+        "15",
+        "--export-config",
+        exportPath,
+      ],
+      stdin: { isTTY: false } as NodeJS.ReadStream,
+      stdout: exportOut,
+      stderr: createBufferedStream(),
+      now: () => 0,
+    });
+    await runSpikeTui({
+      argv: ["--config", configPath, "--import-config", exportPath],
+      stdin: { isTTY: false } as NodeJS.ReadStream,
+      stdout: importOut,
+      stderr: createBufferedStream(),
+      now: () => 0,
+    });
+    await runSpikeTui({
+      argv: ["--config", configPath, "--show-config"],
+      stdin: { isTTY: false } as NodeJS.ReadStream,
+      stdout: showOut,
+      stderr: createBufferedStream(),
+      now: () => 0,
+    });
+
+    await expect(readFile(exportPath, "utf8")).resolves.toContain(
+      '"app": "monkeytype-tui"',
+    );
+    expect(exportOut.output()).toContain("Config exported:");
+    expect(importOut.output()).toContain("Config imported:");
+    expect(showOut.output()).toContain('"mode": "time"');
+    expect(showOut.output()).toContain('"time": 15');
+    expect(showOut.output()).toContain('"commandPalette": "ctrl+k"');
   });
 });
 

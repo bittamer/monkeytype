@@ -103,4 +103,22 @@ describe("TUI config", () => {
       language: "english_1k",
     });
   });
+
+  it("normalizes configurable keybindings", () => {
+    expect(
+      normalizeStoredConfig({
+        config: {
+          keybindings: {
+            help: "F12",
+            settings: "ctrl+g",
+            commandPalette: "a",
+          },
+        },
+      }).keybindings,
+    ).toEqual({
+      help: "f12",
+      settings: "ctrl+g",
+      commandPalette: defaultTuiConfig.keybindings.commandPalette,
+    });
+  });
 });

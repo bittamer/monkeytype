@@ -19,8 +19,10 @@ import {
 } from "@monkeytype/typing-core";
 import type { ReadStream, WriteStream } from "node:tty";
 import {
-  defaultTuiConfig,
+  cloneTuiConfig,
   loadTuiConfig,
+  normalizeStoredConfig,
+  resolveConfigPath,
   saveTuiConfig,
   type TuiConfig,
 } from "../config.js";
@@ -39,7 +41,7 @@ import {
 } from "../state/app-state.js";
 import { ansi } from "./ansi.js";
 import { normalizeKeypress } from "./input.js";
-import { renderSpike } from "./render.js";
+import { renderApp, renderSpike } from "./render.js";
 
 export { parseTuiArgs, resolveEngineOptions };
 
@@ -66,7 +68,9 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
       return;
     }
 
-    const config = await resolveRuntimeConfig(parsed);
+    const runtimeConfig = await resolveRuntimeConfig(parsed);
+    const config = runtimeConfig.config;
+    if (await runConfigAction(options, parsed, config)) return;
     if (await runLocalDataAction(options, parsed, config)) return;
 
     const resultStore = await openResultStoreForConfig(parsed, config);
@@ -83,8 +87,7 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
       });
 
       if (parsed.saveConfig) {
-        const loaded = await loadTuiConfig({ cliPath: parsed.configPath });
-        await saveTuiConfig(config, loaded.path);
+        await saveTuiConfig(config, runtimeConfig.path);
       }
 
       if (parsed.selfTest) {
@@ -111,6 +114,7 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
         ...options,
         engineOptions,
         config,
+        configPath: parsed.noConfig ? null : runtimeConfig.path,
         stdin: options.stdin,
         stdout: options.stdout,
       });
@@ -140,6 +144,9 @@ function helpText(): string {
     "  monkeytype-tui --quote-length short",
     "  monkeytype-tui --mode custom --custom-text 'one two'",
     "  monkeytype-tui --mode zen",
+    "  monkeytype-tui --show-config",
+    "  monkeytype-tui --export-config config.json",
+    "  monkeytype-tui --import-config config.json",
     "  monkeytype-tui --history --mode words --language english",
     "  monkeytype-tui --self-test  Render a completed non-interactive smoke test",
     "",
@@ -150,11 +157,13 @@ async function runInteractive(
   options: SpikeTuiOptions & {
     engineOptions: TypingEngineOptions;
     config: TuiConfig;
+    configPath: string | null;
     stdin: ReadStream;
     stdout: WriteStream;
   },
 ): Promise<void> {
-  const state = createAppState(options.engineOptions);
+  const state = createAppState(options.engineOptions, options.config);
+  const initialConfig = cloneTuiConfig(options.config);
   let resultStore: ResultStore | null = null;
   if (options.config.resultSaving) {
     try {
@@ -168,7 +177,7 @@ async function runInteractive(
   const render = (): void => {
     options.stdout.write(ansi.hideCursor);
     options.stdout.write(
-      renderSpike(state.engine.getState(), {
+      renderApp(state, {
         columns: options.stdout.columns ?? 80,
         color: options.stdout.hasColors(),
         now: options.now(),
@@ -190,7 +199,8 @@ async function runInteractive(
     if (
       resultStore === null ||
       savedResultId !== null ||
-      resultSavingDisabled
+      resultSavingDisabled ||
+      !state.config.resultSaving
     ) {
       return;
     }
@@ -259,7 +269,12 @@ async function runInteractive(
         key: readline.Key,
       ): void => {
         try {
-          const event = normalizeKeypress(sequence, key, options.now());
+          const event = normalizeKeypress(
+            sequence,
+            key,
+            options.now(),
+            state.config.keybindings,
+          );
           if (dispatchTerminalEvent(state, event)) {
             finish();
             return;
@@ -278,6 +293,23 @@ async function runInteractive(
       options.stdin.off("keypress", handleKeypress);
     }
     cleanup();
+    await saveInteractiveConfig(state.config, initialConfig, options);
+  }
+}
+
+async function saveInteractiveConfig(
+  config: TuiConfig,
+  initialConfig: TuiConfig,
+  options: SpikeTuiOptions & { configPath: string | null },
+): Promise<void> {
+  if (options.configPath === null) return;
+  if (JSON.stringify(config) === JSON.stringify(initialConfig)) return;
+  try {
+    await saveTuiConfig(config, options.configPath);
+  } catch (error) {
+    options.stderr.write(
+      `Could not save config: ${error instanceof Error ? error.message : String(error)}\n`,
+    );
   }
 }
 
@@ -368,6 +400,33 @@ async function runLocalDataAction(
   return false;
 }
 
+async function runConfigAction(
+  options: SpikeTuiOptions,
+  parsed: ParsedTuiArgs,
+  config: TuiConfig,
+): Promise<boolean> {
+  if (parsed.importConfigPath !== undefined) {
+    const imported = await readImportConfig(parsed.importConfigPath);
+    const loaded = await loadTuiConfig({ cliPath: parsed.configPath });
+    await saveTuiConfig(imported, loaded.path);
+    options.stdout.write(`Config imported: ${loaded.path}\n`);
+    return true;
+  }
+
+  if (parsed.exportConfigPath !== undefined) {
+    await saveTuiConfig(config, parsed.exportConfigPath);
+    options.stdout.write(`Config exported: ${parsed.exportConfigPath}\n`);
+    return true;
+  }
+
+  if (parsed.showConfig) {
+    options.stdout.write(`${JSON.stringify(config, null, 2)}\n`);
+    return true;
+  }
+
+  return false;
+}
+
 async function saveCustomText(
   options: SpikeTuiOptions,
   store: ResultStore | null,
@@ -448,23 +507,37 @@ function parseArgsOrExit(options: SpikeTuiOptions): ParsedTuiArgs | null {
   }
 }
 
-async function resolveRuntimeConfig(parsed: ParsedTuiArgs): Promise<TuiConfig> {
-  const config = parsed.noConfig
-    ? { ...defaultTuiConfig }
-    : (await loadTuiConfig({ cliPath: parsed.configPath })).config;
+type RuntimeConfig = {
+  config: TuiConfig;
+  path: string;
+};
+
+async function resolveRuntimeConfig(
+  parsed: ParsedTuiArgs,
+): Promise<RuntimeConfig> {
+  const loaded = parsed.noConfig
+    ? {
+        config: cloneTuiConfig(),
+        path: resolveConfigPath({ cliPath: parsed.configPath }),
+      }
+    : await loadTuiConfig({ cliPath: parsed.configPath });
+  const config = loaded.config;
   const withOverrides = applyCliOverrides(config, parsed.overrides);
   if (parsed.customTextFile !== undefined) {
     withOverrides.customText = await readLimitedTextFile(parsed.customTextFile);
     withOverrides.mode = "custom";
   }
-  return withOverrides;
+  return {
+    config: withOverrides,
+    path: loaded.path,
+  };
 }
 
 function runSelfTest(
   config: TuiConfig,
   engineOptions: TypingEngineOptions,
 ): TuiAppState {
-  const state = createAppState(engineOptions);
+  const state = createAppState(engineOptions, config);
   const target = graphemes(state.engine.getState().target);
   if (config.mode === "zen") {
     state.engine.insertText("zen mode sample", 0);
@@ -480,6 +553,22 @@ function runSelfTest(
   state.engine.insertText(target.slice(0, -1).join(""), 0);
   state.engine.insertText(target.at(-1) ?? "", 12_000);
   return state;
+}
+
+async function readImportConfig(filePath: string): Promise<TuiConfig> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await readFile(filePath, "utf8"));
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new CliArgumentError("Config import file is not valid JSON");
+    }
+    if (isNotFoundError(error)) {
+      throw new CliArgumentError(`Config import file not found: ${filePath}`);
+    }
+    throw error;
+  }
+  return normalizeStoredConfig(parsed);
 }
 
 async function readLimitedTextFile(filePath: string): Promise<string> {
@@ -570,4 +659,13 @@ function isInteractive(
 ): stdin is ReadStream {
   if (stdin.isTTY === undefined || stdout.isTTY === undefined) return false;
   return stdin.isTTY && stdout.isTTY;
+}
+
+function isNotFoundError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error["code"] === "ENOENT"
+  );
 }

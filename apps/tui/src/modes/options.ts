@@ -23,6 +23,9 @@ export type ParsedTuiArgs = {
   deleteCustomTextName?: string;
   customTextFile?: string;
   saveCustomTextName?: string;
+  exportConfigPath?: string;
+  importConfigPath?: string;
+  showConfig: boolean;
   favoriteQuoteId?: number;
   unfavoriteQuoteId?: number;
   favoriteQuotes: boolean;
@@ -49,6 +52,7 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
     historyLimit: 20,
     listCustomTexts: false,
     favoriteQuotes: false,
+    showConfig: false,
     noConfig: false,
     saveConfig: false,
     overrides: {},
@@ -93,6 +97,17 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
         break;
       case "--save-config":
         parsed.saveConfig = true;
+        break;
+      case "--export-config":
+        parsed.exportConfigPath = readRequiredValue(arg, next);
+        index++;
+        break;
+      case "--import-config":
+        parsed.importConfigPath = readRequiredValue(arg, next);
+        index++;
+        break;
+      case "--show-config":
+        parsed.showConfig = true;
         break;
       case "--mode":
         parsed.overrides.mode = readMode(next);
