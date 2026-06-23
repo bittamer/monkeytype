@@ -1,0 +1,87 @@
+import type { TypingResult } from "./result-types.js";
+import {
+  buildChartData,
+  calculateAccuracy,
+  calculateCharBreakdown,
+  calculateWpm,
+  roundTo2,
+} from "../events/stats.js";
+import type { CharStats } from "../events/stat-types.js";
+import type { EventLog } from "../events/types.js";
+
+export function buildResult(input: {
+  config: TypingResultConfig;
+  targetText: string;
+  inputText: string;
+  eventLog: EventLog;
+  startedAt: number;
+  endedAt: number;
+  bailedOut?: boolean;
+  invalidReason?: string | null;
+}): TypingResult {
+  const durationSeconds = Math.max((input.endedAt - input.startedAt) / 1000, 0);
+  const charBreakdown = calculateCharBreakdown(
+    input.targetText,
+    input.inputText,
+    input.config.mode === "time",
+  );
+  const charStats: CharStats = {
+    correct: charBreakdown.correct,
+    incorrect: charBreakdown.incorrect,
+    extra: charBreakdown.extra,
+    missed: charBreakdown.missed,
+  };
+  const rawCount =
+    charBreakdown.allCorrect + charBreakdown.incorrect + charBreakdown.extra;
+  return {
+    wpm: calculateWpm(charStats.correct, durationSeconds),
+    rawWpm: calculateWpm(rawCount, durationSeconds),
+    accuracy: calculateAccuracy(input.eventLog, true),
+    consistency: consistencyFromChart(
+      buildChartData(input.eventLog, input.startedAt).wpm,
+    ),
+    keyConsistency: null,
+    durationSeconds: roundTo2(durationSeconds),
+    charStats,
+    charTotal:
+      charStats.correct +
+      charStats.incorrect +
+      charStats.extra +
+      charStats.missed,
+    chartData: buildChartData(input.eventLog, input.startedAt),
+    mode: input.config.mode,
+    mode2: input.config.mode2,
+    language: input.config.language,
+    punctuation: input.config.punctuation,
+    numbers: input.config.numbers,
+    difficulty: input.config.difficulty,
+    blindMode: input.config.blindMode,
+    lazyMode: input.config.lazyMode,
+    stopOnError: input.config.stopOnError,
+    bailedOut: input.bailedOut ?? false,
+    invalidReason: input.invalidReason ?? null,
+  };
+}
+
+type TypingResultConfig = Pick<
+  TypingResult,
+  | "mode"
+  | "mode2"
+  | "language"
+  | "punctuation"
+  | "numbers"
+  | "difficulty"
+  | "blindMode"
+  | "lazyMode"
+  | "stopOnError"
+>;
+
+function consistencyFromChart(wpm: number[]): number {
+  if (wpm.length <= 1) return 100;
+  const mean = wpm.reduce((total, value) => total + value, 0) / wpm.length;
+  if (mean === 0) return 0;
+  const variance =
+    wpm.reduce((total, value) => total + Math.pow(value - mean, 2), 0) /
+    wpm.length;
+  return roundTo2(Math.max(0, 100 - (Math.sqrt(variance) / mean) * 100));
+}

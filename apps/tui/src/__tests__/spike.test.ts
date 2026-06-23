@@ -1,20 +1,23 @@
+import { TypingEngine } from "@monkeytype/typing-core";
 import { describe, expect, it } from "vitest";
 import { stripAnsi } from "../spike/ansi.js";
-import { SpikeTypingEngine } from "../spike/engine.js";
 import { normalizeKeypress } from "../spike/input.js";
 import { renderSpike } from "../spike/render.js";
 import { cellWidth, graphemes } from "../spike/unicode.js";
 
-describe("Phase 0 spike engine", () => {
+describe("TUI core integration", () => {
   it("completes hardcoded words and reports WPM/accuracy", () => {
-    const engine = new SpikeTypingEngine(["abc", "de"]);
+    const engine = new TypingEngine({
+      words: ["abc", "de"],
+      config: { mode: "words", mode2: 2 },
+    });
 
-    engine.insert("abc d", 1_000);
-    engine.insert("e", 7_000);
-    const snapshot = engine.getSnapshot(7_000);
+    engine.insertText("abc d", 1_000);
+    engine.insertText("e", 7_000);
+    const snapshot = engine.getState();
 
     expect(snapshot.status).toBe("complete");
-    expect(snapshot.stats).toEqual({
+    expect(snapshot.result).toMatchObject({
       wpm: 12,
       rawWpm: 12,
       accuracy: 100,
@@ -29,14 +32,17 @@ describe("Phase 0 spike engine", () => {
   });
 
   it("tracks incorrect characters", () => {
-    const engine = new SpikeTypingEngine(["abc"]);
+    const engine = new TypingEngine({
+      words: ["abc"],
+      config: { mode: "words", mode2: 1 },
+    });
 
-    engine.insert("axc", 0);
-    const stats = engine.getSnapshot(6_000).stats;
+    engine.insertText("axc", 0);
+    const stats = engine.getState().result;
 
     expect(stats?.accuracy).toBe(66.67);
     expect(stats?.charStats).toEqual({
-      correct: 2,
+      correct: 0,
       incorrect: 1,
       extra: 0,
       missed: 0,
@@ -44,12 +50,15 @@ describe("Phase 0 spike engine", () => {
   });
 
   it("deletes by grapheme", () => {
-    const engine = new SpikeTypingEngine(["caféx"]);
+    const engine = new TypingEngine({
+      words: ["caféx"],
+      config: { mode: "words", mode2: 1 },
+    });
 
-    engine.insert("cafe\u0301", 0);
-    engine.deleteBackward();
+    engine.insertText("cafe\u0301", 0);
+    engine.deleteBackward(1_000);
 
-    expect(engine.getSnapshot(0).input).toBe("caf");
+    expect(engine.getState().input).toBe("caf");
   });
 });
 
@@ -77,16 +86,19 @@ describe("Phase 0 terminal helpers", () => {
   });
 
   it("renders a non-blank terminal snapshot without ANSI when disabled", () => {
-    const engine = new SpikeTypingEngine(["abc"]);
-    engine.insert("ab", 0);
-    engine.insert("c", 3_000);
+    const engine = new TypingEngine({
+      words: ["abc"],
+      config: { mode: "words", mode2: 1 },
+    });
+    engine.insertText("ab", 0);
+    engine.insertText("c", 3_000);
 
-    const rendered = renderSpike(engine.getSnapshot(3_000), {
+    const rendered = renderSpike(engine.getState(), {
       columns: 20,
       color: false,
     });
 
-    expect(stripAnsi(rendered)).toContain("Monkeytype TUI spike");
+    expect(stripAnsi(rendered)).toContain("Monkeytype TUI");
     expect(stripAnsi(rendered)).toContain("wpm 12.00");
   });
 });

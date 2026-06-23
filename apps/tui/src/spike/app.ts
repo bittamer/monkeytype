@@ -1,7 +1,7 @@
 import readline from "node:readline";
+import { TypingEngine } from "@monkeytype/typing-core";
 import type { ReadStream, WriteStream } from "node:tty";
 import { ansi } from "./ansi.js";
-import { SpikeTypingEngine } from "./engine.js";
 import { normalizeKeypress, type TerminalInputEvent } from "./input.js";
 import { renderSpike } from "./render.js";
 
@@ -20,11 +20,11 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
   }
 
   if (options.argv.includes("--self-test")) {
-    const engine = new SpikeTypingEngine();
-    engine.insert("the quick brown fo", 0);
-    engine.insert("x", 12_000);
+    const engine = createDefaultEngine();
+    engine.insertText("the quick brown fo", 0);
+    engine.insertText("x", 12_000);
     options.stdout.write(
-      `${renderSpike(engine.getSnapshot(12_000), {
+      `${renderSpike(engine.getState(), {
         columns: 80,
         color: false,
       })}\n`,
@@ -63,11 +63,11 @@ function helpText(): string {
 async function runInteractive(
   options: SpikeTuiOptions & { stdin: ReadStream; stdout: WriteStream },
 ): Promise<void> {
-  const engine = new SpikeTypingEngine();
+  const engine = createDefaultEngine();
   const render = (): void => {
     options.stdout.write(ansi.hideCursor);
     options.stdout.write(
-      renderSpike(engine.getSnapshot(options.now()), {
+      renderSpike(engine.getState(), {
         columns: options.stdout.columns ?? 80,
         color: options.stdout.hasColors(),
       }),
@@ -102,19 +102,16 @@ async function runInteractive(
   });
 }
 
-function handleEvent(
-  engine: SpikeTypingEngine,
-  event: TerminalInputEvent,
-): boolean {
+function handleEvent(engine: TypingEngine, event: TerminalInputEvent): boolean {
   switch (event.type) {
     case "insert":
-      engine.insert(event.text, event.now);
+      engine.insertText(event.text, event.now);
       return false;
     case "deleteBackward":
-      engine.deleteBackward();
+      engine.deleteBackward(event.now);
       return false;
     case "restart":
-      engine.restart();
+      engine.restart(defaultEngineOptions(), event.now);
       return false;
     case "submit":
       engine.finish(event.now);
@@ -126,6 +123,17 @@ function handleEvent(
     default:
       return false;
   }
+}
+
+function createDefaultEngine(): TypingEngine {
+  return new TypingEngine(defaultEngineOptions());
+}
+
+function defaultEngineOptions(): ConstructorParameters<typeof TypingEngine>[0] {
+  return {
+    words: ["the", "quick", "brown", "fox"],
+    config: { mode: "words", mode2: 4 },
+  };
 }
 
 function isInteractive(

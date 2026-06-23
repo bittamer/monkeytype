@@ -1,5 +1,5 @@
+import type { EngineSnapshot } from "@monkeytype/typing-core";
 import { ansi, rgbBackground, rgbForeground, serikaDarkTheme } from "./ansi.js";
-import type { SpikeSnapshot } from "./engine.js";
 import { cellWidth, graphemes } from "./unicode.js";
 
 export type RenderOptions = {
@@ -8,11 +8,11 @@ export type RenderOptions = {
 };
 
 export function renderSpike(
-  snapshot: SpikeSnapshot,
+  snapshot: EngineSnapshot,
   options: RenderOptions,
 ): string {
   const lines = [
-    "Monkeytype TUI spike",
+    "Monkeytype TUI",
     "",
     renderWords(snapshot, options),
     "",
@@ -25,7 +25,7 @@ export function renderSpike(
 }
 
 export function renderWords(
-  snapshot: SpikeSnapshot,
+  snapshot: EngineSnapshot,
   options: RenderOptions,
 ): string {
   const target = graphemes(snapshot.target);
@@ -90,14 +90,14 @@ function colorize(
   return `${rgbForeground(serikaDarkTheme[style])}${value}${ansi.reset}`;
 }
 
-function renderStatus(snapshot: SpikeSnapshot): string {
-  if (snapshot.stats === null) {
+function renderStatus(snapshot: EngineSnapshot): string {
+  if (snapshot.result === null) {
     const typed = graphemes(snapshot.input).length;
     const total = graphemes(snapshot.target).length;
     return `status ${snapshot.status}  chars ${typed}/${total}`;
   }
 
-  const stats = snapshot.stats;
+  const stats = snapshot.result;
   return [
     `wpm ${stats.wpm.toFixed(2)}`,
     `raw ${stats.rawWpm.toFixed(2)}`,

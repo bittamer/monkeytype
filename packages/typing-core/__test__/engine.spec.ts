@@ -1,0 +1,143 @@
+import { describe, expect, it } from "vitest";
+import {
+  calculateAccuracy,
+  calculateCharStats,
+  calculateWpm,
+  cellWidth,
+  graphemes,
+  TypingEngine,
+} from "../src/index.js";
+
+describe("TypingEngine", () => {
+  it("completes a words test with WPM, raw WPM and char stats", () => {
+    const engine = new TypingEngine({
+      words: ["abc", "de"],
+      config: { mode: "words", mode2: 2 },
+    });
+
+    engine.insertText("abc d", 1_000);
+    const events = engine.insertText("e", 7_000);
+    const state = engine.getState();
+
+    expect(events.map((event) => event.type)).toContain("testFinished");
+    expect(state.status).toBe("complete");
+    expect(state.result).toMatchObject({
+      wpm: 12,
+      rawWpm: 12,
+      accuracy: 100,
+      durationSeconds: 6,
+      charStats: {
+        correct: 6,
+        incorrect: 0,
+        extra: 0,
+        missed: 0,
+      },
+    });
+  });
+
+  it("records incorrect input and keeps final accuracy key-event based", () => {
+    const engine = new TypingEngine({
+      words: ["abc"],
+      config: { mode: "words", mode2: 1 },
+    });
+
+    engine.insertText("axc", 0);
+    const result = engine.getState().result;
+
+    expect(result?.accuracy).toBe(66.67);
+    expect(result?.wpm).toBe(0);
+    expect(result?.charStats).toEqual({
+      correct: 0,
+      incorrect: 1,
+      extra: 0,
+      missed: 0,
+    });
+  });
+
+  it("supports grapheme delete and word delete before finish", () => {
+    const engine = new TypingEngine({
+      words: ["caféx", "next"],
+      config: { mode: "words", mode2: 2 },
+    });
+
+    engine.insertText("cafe\u0301", 0);
+    engine.deleteBackward(1_000);
+    expect(engine.getState().input).toBe("caf");
+
+    engine.insertText("éx next", 2_000);
+    engine.restart(
+      { words: ["hello", "world"], config: { mode: "words", mode2: 2 } },
+      3_000,
+    );
+    engine.insertText("hello wor", 4_000);
+    engine.deleteBackwardWord(5_000);
+
+    expect(engine.getState().input).toBe("hello ");
+    expect(engine.getState().currentWordIndex).toBe(1);
+  });
+
+  it("rejects incorrect letters in stop-on-error letter mode", () => {
+    const engine = new TypingEngine({
+      words: ["abc"],
+      config: { mode: "words", mode2: 1, stopOnError: "letter" },
+    });
+
+    const events = engine.insertText("ax", 0);
+
+    expect(engine.getState().input).toBe("a");
+    expect(events.at(-1)).toMatchObject({
+      type: "inputRejected",
+      reason: "stopOnLetter",
+      text: "x",
+    });
+  });
+
+  it("rejects an incorrect word commit in stop-on-error word mode", () => {
+    const engine = new TypingEngine({
+      words: ["abc", "de"],
+      config: { mode: "words", mode2: 2, stopOnError: "word" },
+    });
+
+    const events = engine.insertText("ax ", 0);
+
+    expect(engine.getState().input).toBe("ax");
+    expect(events.at(-1)).toMatchObject({
+      type: "inputRejected",
+      reason: "stopOnWord",
+      text: " ",
+    });
+  });
+
+  it("finishes time mode when the configured duration has elapsed", () => {
+    const engine = new TypingEngine({
+      words: ["one", "two", "three"],
+      config: { mode: "time", mode2: 2 },
+    });
+
+    engine.insertText("one", 1_000);
+    engine.insertText(" two", 3_000);
+
+    const state = engine.getState();
+    expect(state.status).toBe("complete");
+    expect(state.result?.durationSeconds).toBe(2);
+  });
+});
+
+describe("stats helpers", () => {
+  it("calculates WPM and final/live accuracy edge cases", () => {
+    expect(calculateWpm(10, 12)).toBe(10);
+    expect(calculateAccuracy([], false)).toBe(100);
+    expect(calculateAccuracy([], true)).toBe(0);
+  });
+
+  it("calculates char stats, graphemes and terminal width", () => {
+    expect(calculateCharStats("abc", "axcd")).toEqual({
+      correct: 0,
+      incorrect: 1,
+      extra: 1,
+      missed: 0,
+    });
+    expect(graphemes("e\u0301")).toEqual(["é"]);
+    expect(cellWidth("界")).toBe(2);
+  });
+});

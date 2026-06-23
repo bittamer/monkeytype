@@ -1,13 +1,6 @@
-const segmenter =
-  typeof Intl.Segmenter === "function"
-    ? new Intl.Segmenter(undefined, { granularity: "grapheme" })
-    : undefined;
+import { graphemes } from "@monkeytype/typing-core";
 
-export function graphemes(value: string): string[] {
-  const normalized = value.normalize("NFC");
-  if (segmenter === undefined) return Array.from(normalized);
-  return [...segmenter.segment(normalized)].map((part) => part.segment);
-}
+export { graphemes };
 
 export function cellWidth(value: string): number {
   return graphemes(value).reduce(

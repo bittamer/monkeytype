@@ -1,0 +1,139 @@
+import { graphemes } from "../unicode.js";
+import { inputEvents } from "./event-log.js";
+import type { CharBreakdown, CharStats, ChartData } from "./stat-types.js";
+import type { EventLog } from "./types.js";
+
+export function calculateWpm(
+  charCount: number,
+  durationSeconds: number,
+): number {
+  if (durationSeconds <= 0) return 0;
+  return roundTo2(charCount / 5 / (durationSeconds / 60));
+}
+
+export function calculateCharStats(
+  targetText: string,
+  inputText: string,
+  partialCurrentWordCounts = false,
+): CharStats {
+  const breakdown = calculateCharBreakdown(
+    targetText,
+    inputText,
+    partialCurrentWordCounts,
+  );
+  return {
+    correct: breakdown.correct,
+    incorrect: breakdown.incorrect,
+    extra: breakdown.extra,
+    missed: breakdown.missed,
+  };
+}
+
+export function calculateCharBreakdown(
+  targetText: string,
+  inputText: string,
+  partialCurrentWordCounts = false,
+): CharBreakdown {
+  const target = graphemes(targetText);
+  const input = graphemes(inputText);
+  let allCorrect = 0;
+  let incorrect = 0;
+
+  for (let index = 0; index < Math.min(target.length, input.length); index++) {
+    if (input[index] === target[index]) {
+      allCorrect++;
+    } else {
+      incorrect++;
+    }
+  }
+
+  const correct = correctWordChars(
+    targetText,
+    inputText,
+    partialCurrentWordCounts,
+  );
+
+  return {
+    correct,
+    incorrect,
+    extra: Math.max(input.length - target.length, 0),
+    missed: Math.max(target.length - input.length, 0),
+    allCorrect,
+  };
+}
+
+export function calculateAccuracy(log: EventLog, final = false): number {
+  const events = inputEvents(log);
+  if (events.length === 0) return final ? 0 : 100;
+  const correct = events.filter((event) => event.correct).length;
+  return roundTo2((correct / events.length) * 100);
+}
+
+export function buildChartData(log: EventLog, startedAt: number): ChartData {
+  const events = inputEvents(log);
+  if (events.length === 0) return { wpm: [], raw: [], errors: [] };
+
+  const lastEvent = events[events.length - 1] as (typeof events)[number];
+  const seconds = Math.max(Math.ceil((lastEvent.at - startedAt) / 1000), 1);
+  const wpm: number[] = [];
+  const raw: number[] = [];
+  const errors: number[] = [];
+
+  for (let second = 1; second <= seconds; second++) {
+    const boundary = startedAt + second * 1000;
+    const boundaryEvents = events.filter((event) => event.at <= boundary);
+    const correct = boundaryEvents.filter((event) => event.correct).length;
+    const incorrect = boundaryEvents.length - correct;
+    wpm.push(calculateWpm(correct, second));
+    raw.push(calculateWpm(boundaryEvents.length, second));
+    errors.push(incorrect);
+  }
+
+  return { wpm, raw, errors };
+}
+
+export function roundTo2(value: number): number {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+function correctWordChars(
+  targetText: string,
+  inputText: string,
+  partialCurrentWordCounts: boolean,
+): number {
+  const targetWords = targetText.split(" ");
+  const inputWords = inputText.split(" ");
+  let correct = 0;
+
+  for (let index = 0; index < targetWords.length; index++) {
+    const targetWord = targetWords[index];
+    const inputWord = inputWords[index];
+    if (targetWord === undefined || inputWord === undefined) continue;
+
+    const hasSeparatorAfter = index < inputWords.length - 1;
+    const isLastTargetWord = index === targetWords.length - 1;
+    if (inputWord === targetWord) {
+      correct += graphemes(targetWord).length;
+      if (!isLastTargetWord && hasSeparatorAfter) correct++;
+      continue;
+    }
+
+    const isCurrentInputWord = index === inputWords.length - 1;
+    if (partialCurrentWordCounts && isCurrentInputWord) {
+      correct += matchingPrefixChars(targetWord, inputWord);
+    }
+  }
+
+  return correct;
+}
+
+function matchingPrefixChars(targetWord: string, inputWord: string): number {
+  const target = graphemes(targetWord);
+  const input = graphemes(inputWord);
+  let correct = 0;
+  for (let index = 0; index < Math.min(target.length, input.length); index++) {
+    if (target[index] !== input[index]) break;
+    correct++;
+  }
+  return correct;
+}
