@@ -10,6 +10,7 @@ export default defineConfig({
     projects: [
       ...convertTests(backendProjects, "backend"),
       ...convertTests(frontendProjects, "frontend"),
+      "apps/**/vitest.config.ts",
       "packages/**/vitest.config.ts",
     ],
   },

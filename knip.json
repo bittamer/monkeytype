@@ -8,6 +8,10 @@
       "entry": "src/ts/index.ts",
       "project": "src/ts/**/*.ts"
     },
+    "apps/*": {
+      "entry": "src/cli.ts",
+      "project": "src/**/*.ts"
+    },
     "packages/*": {
       "entry": "src/index.ts",
       "project": "src/**/*.ts"
