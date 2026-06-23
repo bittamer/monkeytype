@@ -1,6 +1,12 @@
-import { describe, expect, it } from "vitest";
+/// <reference types="node" />
+
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import {
   AssetValidationError,
+  clearAssetPathCacheForTests,
   listLanguages,
   listLayouts,
   listQuoteLanguages,
@@ -16,12 +22,40 @@ import {
 } from "../src/index.js";
 
 describe("terminal assets", () => {
+  afterEach(() => {
+    clearAssetPathCacheForTests();
+    delete process.env.MONKEYTYPE_TUI_ASSETS_DIR;
+  });
+
   it("resolves repo-local asset paths", async () => {
     const paths = await resolveAssetPaths();
 
     expect(paths.languages).toContain("frontend/static/languages");
     expect(paths.themeConstants).toContain(
       "frontend/src/ts/constants/themes.ts",
+    );
+  });
+
+  it("resolves packaged asset paths", async () => {
+    const assetRoot = await mkdtemp(path.join(tmpdir(), "monkeytype-assets-"));
+    await Promise.all(
+      ["languages", "quotes", "themes", "layouts", "theme-constants"].map(
+        async (directory) =>
+          await mkdir(path.join(assetRoot, directory), { recursive: true }),
+      ),
+    );
+    await writeFile(
+      path.join(assetRoot, "theme-constants", "themes.ts"),
+      "export const themes = {};",
+    );
+    process.env.MONKEYTYPE_TUI_ASSETS_DIR = assetRoot;
+
+    const paths = await resolveAssetPaths();
+
+    expect(paths.staticRoot).toBe(assetRoot);
+    expect(paths.languages).toBe(path.join(assetRoot, "languages"));
+    expect(paths.themeConstants).toBe(
+      path.join(assetRoot, "theme-constants", "themes.ts"),
     );
   });
 

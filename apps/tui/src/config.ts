@@ -106,19 +106,29 @@ export function cloneTuiConfig(
 ): TuiConfig {
   return {
     ...config,
+    funboxes: [...config.funboxes],
     keybindings: { ...config.keybindings },
   };
 }
 
 export function resolveConfigPath(options: ConfigPathOptions = {}): string {
-  if (options.cliPath !== undefined) return path.resolve(options.cliPath);
+  const platform = options.platform ?? process.platform;
+  const paths = platform === "win32" ? path.win32 : path;
+  if (options.cliPath !== undefined) return paths.resolve(options.cliPath);
   const env = options.env ?? process.env;
   if (env["MONKEYTYPE_TUI_CONFIG"] !== undefined) {
-    return path.resolve(env["MONKEYTYPE_TUI_CONFIG"]);
+    return paths.resolve(env["MONKEYTYPE_TUI_CONFIG"]);
   }
   const home = options.home ?? homedir();
-  if ((options.platform ?? process.platform) === "darwin") {
-    return path.join(
+  if (platform === "win32") {
+    return paths.join(
+      env["APPDATA"] ?? paths.join(home, "AppData", "Roaming"),
+      "monkeytype-tui",
+      "config.json",
+    );
+  }
+  if (platform === "darwin") {
+    return paths.join(
       home,
       "Library",
       "Preferences",
@@ -126,8 +136,8 @@ export function resolveConfigPath(options: ConfigPathOptions = {}): string {
       "config.json",
     );
   }
-  return path.join(
-    env["XDG_CONFIG_HOME"] ?? path.join(home, ".config"),
+  return paths.join(
+    env["XDG_CONFIG_HOME"] ?? paths.join(home, ".config"),
     "monkeytype-tui",
     "config.json",
   );

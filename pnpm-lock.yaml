@@ -76,23 +76,22 @@ importers:
         version: 2.8.3
 
   apps/tui:
-    dependencies:
+    devDependencies:
       '@monkeytype/local-user-data':
         specifier: workspace:*
         version: link:../../packages/local-user-data
       '@monkeytype/terminal-assets':
         specifier: workspace:*
         version: link:../../packages/terminal-assets
-      '@monkeytype/typing-core':
-        specifier: workspace:*
-        version: link:../../packages/typing-core
-    devDependencies:
       '@monkeytype/tsup-config':
         specifier: workspace:*
         version: link:../../packages/tsup-config
       '@monkeytype/typescript-config':
         specifier: workspace:*
         version: link:../../packages/typescript-config
+      '@monkeytype/typing-core':
+        specifier: workspace:*
+        version: link:../../packages/typing-core
       '@types/node':
         specifier: 24.9.1
         version: 24.9.1
@@ -116,7 +115,7 @@ importers:
         version: 6.0.2
       vitest:
         specifier: 4.1.0
-        version: 4.1.0(@types/node@24.9.1)(happy-dom@20.8.9)(jsdom@27.4.0)(vite@8.0.5(@emnapi/core@1.9.0)(@emnapi/runtime@1.9.0)(@types/node@24.9.1)(esbuild@0.27.7)(jiti@2.6.1)(sass@1.98.0)(terser@5.48.0)(tsx@4.21.0)(yaml@2.8.3))
+        version: 4.1.0(@types/node@24.9.1)(happy-dom@20.8.9)(jsdom@27.4.0)(vite@8.0.5(@emnapi/core@1.9.0)(@emnapi/runtime@1.9.0)(@types/node@24.9.1)(esbuild@0.25.0)(jiti@2.6.1)(sass@1.98.0)(terser@5.48.0)(tsx@4.21.0)(yaml@2.8.3))
 
   backend:
     dependencies:
@@ -723,7 +722,7 @@ importers:
         version: 6.0.2
       vitest:
         specifier: 4.1.0
-        version: 4.1.0(@types/node@24.9.1)(happy-dom@20.8.9)(jsdom@27.4.0)(vite@8.0.5(@emnapi/core@1.9.0)(@emnapi/runtime@1.9.0)(@types/node@24.9.1)(esbuild@0.25.0)(jiti@2.6.1)(sass@1.98.0)(terser@5.48.0)(tsx@4.21.0)(yaml@2.8.3))
+        version: 4.1.0(@types/node@24.9.1)(happy-dom@20.8.9)(jsdom@27.4.0)(vite@8.0.5(@emnapi/core@1.9.0)(@emnapi/runtime@1.9.0)(@types/node@24.9.1)(esbuild@0.27.7)(jiti@2.6.1)(sass@1.98.0)(terser@5.48.0)(tsx@4.21.0)(yaml@2.8.3))
 
   packages/funbox:
     dependencies:
@@ -762,12 +761,6 @@ importers:
         specifier: 4.1.0
         version: 4.1.0(@types/node@24.9.1)(happy-dom@20.8.9)(jsdom@27.4.0)(vite@8.0.5(@emnapi/core@1.9.0)(@emnapi/runtime@1.9.0)(@types/node@24.9.1)(esbuild@0.27.7)(jiti@2.6.1)(sass@1.98.0)(terser@5.48.0)(tsx@4.21.0)(yaml@2.8.3))
 
-  packages/oxlint-config:
-    devDependencies:
-      '@oxlint/plugins':
-        specifier: 1.43.0
-        version: 1.43.0
-
   packages/local-user-data:
     devDependencies:
       '@monkeytype/tsup-config':
@@ -800,6 +793,12 @@ importers:
       vitest:
         specifier: 4.1.0
         version: 4.1.0(@types/node@24.9.1)(happy-dom@20.8.9)(jsdom@27.4.0)(vite@8.0.5(@emnapi/core@1.9.0)(@emnapi/runtime@1.9.0)(@types/node@24.9.1)(esbuild@0.27.7)(jiti@2.6.1)(sass@1.98.0)(terser@5.48.0)(tsx@4.21.0)(yaml@2.8.3))
+
+  packages/oxlint-config:
+    devDependencies:
+      '@oxlint/plugins':
+        specifier: 1.43.0
+        version: 1.43.0
 
   packages/release:
     dependencies:

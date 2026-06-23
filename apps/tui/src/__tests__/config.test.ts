@@ -35,6 +35,13 @@ describe("TUI config", () => {
     ).toBe("/Users/tester/Library/Preferences/monkeytype-tui/config.json");
     expect(
       resolveConfigPath({
+        platform: "win32",
+        home: "C:\\Users\\tester",
+        env: { APPDATA: "C:\\Users\\tester\\AppData\\Roaming" },
+      }),
+    ).toBe("C:\\Users\\tester\\AppData\\Roaming\\monkeytype-tui\\config.json");
+    expect(
+      resolveConfigPath({
         env: { MONKEYTYPE_TUI_CONFIG: "/tmp/custom.json" },
       }),
     ).toBe("/tmp/custom.json");

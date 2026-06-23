@@ -28,6 +28,7 @@ jobs:
       should-build-be: ${{ steps.export-changes.outputs.should-build-be }}
       should-build-fe: ${{ steps.export-changes.outputs.should-build-fe }}
       should-build-pkg: ${{ steps.export-changes.outputs.should-build-pkg }}
+      should-build-tui: ${{ steps.export-changes.outputs.should-build-tui }}
       assets-or-styles: ${{ steps.export-changes.outputs.assets-or-styles }}
 
     steps:
@@ -52,6 +53,15 @@ jobs:
               - 'frontend/**/package.json'
             pkg-src:
               - 'packages/**/*'
+            tui-src:
+              - 'apps/tui/**/*'
+              - 'packages/typing-core/**/*'
+              - 'packages/terminal-assets/**/*'
+              - 'packages/local-user-data/**/*'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - 'turbo.json'
             anti-cheat:
               - 'backend/**/anticheat/**'
 
@@ -63,6 +73,7 @@ jobs:
         id: export-changes
         run: |
           echo "should-build-pkg=${{ steps.filter.outputs.pkg-src }}" >> $GITHUB_OUTPUT
+          echo "should-build-tui=${{ steps.filter.outputs.tui-src }}" >> $GITHUB_OUTPUT
           echo "should-build-be=${{ steps.filter.outputs.be-src }}" >> $GITHUB_OUTPUT
           echo "should-build-fe=${{ steps.filter.outputs.fe-src }}" >> $GITHUB_OUTPUT
           echo "assets-or-styles=${{ steps.filter.outputs.assets-or-styles }}" >> $GITHUB_OUTPUT
@@ -71,7 +82,7 @@ jobs:
     name: prime-cache
     runs-on: ubuntu-latest
     needs: [pre-ci]
-    if: needs.pre-ci.outputs.should-build-be == 'true' || needs.pre-ci.outputs.should-build-fe == 'true' || needs.pre-ci.outputs.should-build-pkg == 'true' || needs.pre-ci.outputs.assets-or-styles == 'true' || contains(github.event.pull_request.labels.*.name, 'force-full-ci')
+    if: needs.pre-ci.outputs.should-build-be == 'true' || needs.pre-ci.outputs.should-build-fe == 'true' || needs.pre-ci.outputs.should-build-pkg == 'true' || needs.pre-ci.outputs.should-build-tui == 'true' || needs.pre-ci.outputs.assets-or-styles == 'true' || contains(github.event.pull_request.labels.*.name, 'force-full-ci')
     steps:
       - name: Checkout pnpm-lock
         uses: actions/checkout@v6
@@ -338,10 +349,67 @@ jobs:
       - name: Test
         run: npm run test-pkg
 
+  ci-tui:
+    name: ci-tui (${{ matrix.os }})
+    needs: [pre-ci, prime-cache]
+    runs-on: ${{ matrix.os }}
+    if: needs.pre-ci.outputs.should-build-tui == 'true' || contains(github.event.pull_request.labels.*.name, 'force-full-ci')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            apps/tui
+            packages
+            frontend/static/languages
+            frontend/static/quotes
+            frontend/static/themes
+            frontend/static/layouts
+            frontend/src/ts/constants
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Get pnpm store directory
+        shell: bash
+        run: |
+          echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_ENV
+
+      - name: Cache node modules
+        id: cache-pnpm
+        uses: actions/cache@v5
+        env:
+          cache-name: node-modules
+        with:
+          path: ${{ env.STORE_PATH }}
+          key: ${{ runner.os }}-${{ env.NODE_VERSION }}-build-${{ env.cache-name }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Check TUI
+        run: npm run check-tui
+
+      - name: Smoke TUI
+        run: npm run smoke-tui
+
+      - name: Smoke packed TUI
+        run: npm run smoke-tui-package
+
   on-failure:
     name: on-failure
     runs-on: ubuntu-latest
-    needs: [ci-be, ci-fe, ci-assets, ci-pkg]
+    needs: [ci-be, ci-fe, ci-assets, ci-pkg, ci-tui]
     if: ${{ always() && contains(needs.*.result, 'failure') && github.ref != 'refs/heads/master' }}
     steps:
       - name: Save the PR number in an artifact
