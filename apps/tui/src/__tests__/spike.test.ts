@@ -1,5 +1,6 @@
 import { TypingEngine } from "@monkeytype/typing-core";
 import { describe, expect, it } from "vitest";
+import { defaultTuiConfig } from "../config.js";
 import { stripAnsi } from "../spike/ansi.js";
 import { parseTuiArgs, resolveEngineOptions } from "../spike/app.js";
 import { normalizeKeypress } from "../spike/input.js";
@@ -78,6 +79,13 @@ describe("Phase 0 terminal helpers", () => {
     expect(normalizeKeypress(undefined, { ctrl: true, name: "r" }, 12)).toEqual(
       { type: "restart", now: 12 },
     );
+    expect(normalizeKeypress(undefined, { ctrl: true, name: "w" }, 13)).toEqual(
+      {
+        type: "deleteBackward",
+        granularity: "word",
+        now: 13,
+      },
+    );
   });
 
   it("segments and measures common Unicode text", () => {
@@ -100,12 +108,13 @@ describe("Phase 0 terminal helpers", () => {
     });
 
     expect(stripAnsi(rendered)).toContain("Monkeytype TUI");
+    expect(stripAnsi(rendered)).toContain("Result");
     expect(stripAnsi(rendered)).toContain("wpm 12.00");
   });
 });
 
 describe("TUI asset options", () => {
-  it("parses language, word count and quote length flags", () => {
+  it("parses language, word count, time and quote length flags", () => {
     expect(
       parseTuiArgs([
         "--language",
@@ -115,25 +124,35 @@ describe("TUI asset options", () => {
         "--quote-length",
         "medium",
       ]),
-    ).toEqual({
-      language: "english_1k",
-      words: 25,
-      quoteLength: 1,
+    ).toMatchObject({
+      overrides: {
+        language: "english_1k",
+        words: 25,
+        quoteLength: 1,
+        mode: "quote",
+      },
     });
     expect(
-      parseTuiArgs(["--words", "nope", "--quote-length", "also-nope"]),
-    ).toEqual({
-      language: "english",
-      words: 4,
-      quoteLength: 0,
+      parseTuiArgs(["--time", "15", "--no-config", "--self-test"]),
+    ).toMatchObject({
+      noConfig: true,
+      selfTest: true,
+      overrides: {
+        mode: "time",
+        time: 15,
+      },
     });
+    expect(() => parseTuiArgs(["--words", "nope"])).toThrow(
+      "--words must be an integer",
+    );
   });
 
   it("resolves language words into core engine options", async () => {
     const options = await resolveEngineOptions({
+      ...defaultTuiConfig,
+      mode: "words",
       language: "english_1k",
       words: 3,
-      quoteLength: null,
     });
 
     expect(options.words).toHaveLength(3);
@@ -144,10 +163,27 @@ describe("TUI asset options", () => {
     });
   });
 
+  it("resolves time mode into an expanded language word set", async () => {
+    const options = await resolveEngineOptions({
+      ...defaultTuiConfig,
+      mode: "time",
+      time: 15,
+      language: "english_1k",
+    });
+
+    expect(options.words?.length).toBeGreaterThanOrEqual(200);
+    expect(options.config).toMatchObject({
+      mode: "time",
+      mode2: 15,
+      language: "english_1k",
+    });
+  });
+
   it("resolves quote length into quote-generated words", async () => {
     const options = await resolveEngineOptions({
+      ...defaultTuiConfig,
+      mode: "quote",
       language: "english_1k",
-      words: 3,
       quoteLength: 0,
     });
 

@@ -57,7 +57,9 @@ export function calculateCharBreakdown(
     correct,
     incorrect,
     extra: Math.max(input.length - target.length, 0),
-    missed: Math.max(target.length - input.length, 0),
+    missed: partialCurrentWordCounts
+      ? 0
+      : Math.max(target.length - input.length, 0),
     allCorrect,
   };
 }

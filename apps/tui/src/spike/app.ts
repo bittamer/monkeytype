@@ -1,25 +1,30 @@
 import readline from "node:readline";
-import {
-  loadLanguage,
-  pickQuote,
-  quoteLanguageFromLanguage,
-} from "@monkeytype/terminal-assets";
-import {
-  TypingEngine,
-  graphemes,
-  wordsFromText,
-  type TypingEngineOptions,
-} from "@monkeytype/typing-core";
+import { graphemes, type TypingEngineOptions } from "@monkeytype/typing-core";
 import type { ReadStream, WriteStream } from "node:tty";
+import {
+  defaultTuiConfig,
+  loadTuiConfig,
+  saveTuiConfig,
+  type TuiConfig,
+} from "../config.js";
+import {
+  applyCliOverrides,
+  CliArgumentError,
+  parseTuiArgs,
+  resolveEngineOptions,
+  type ParsedTuiArgs,
+} from "../modes/options.js";
+import {
+  createAppState,
+  dispatchTerminalEvent,
+  tickAppState,
+  type TuiAppState,
+} from "../state/app-state.js";
 import { ansi } from "./ansi.js";
-import { normalizeKeypress, type TerminalInputEvent } from "./input.js";
+import { normalizeKeypress } from "./input.js";
 import { renderSpike } from "./render.js";
 
-export type TuiArgs = {
-  language: string;
-  words: number;
-  quoteLength: number | null;
-};
+export { parseTuiArgs, resolveEngineOptions };
 
 export type SpikeTuiOptions = {
   argv: string[];
@@ -30,22 +35,29 @@ export type SpikeTuiOptions = {
 };
 
 export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
-  if (options.argv.includes("--help")) {
+  const parsed = parseArgsOrExit(options);
+  if (parsed === null) return;
+
+  if (parsed.help) {
     options.stdout.write(helpText());
     return;
   }
 
-  const engineOptions = await resolveEngineOptions(parseTuiArgs(options.argv));
+  const config = await resolveRuntimeConfig(parsed);
+  const engineOptions = await resolveEngineOptions(config);
 
-  if (options.argv.includes("--self-test")) {
-    const engine = new TypingEngine(engineOptions);
-    const target = graphemes(engine.getState().target);
-    engine.insertText(target.slice(0, -1).join(""), 0);
-    engine.insertText(target.at(-1) ?? "", 12_000);
+  if (parsed.saveConfig) {
+    const loaded = await loadTuiConfig({ cliPath: parsed.configPath });
+    await saveTuiConfig(config, loaded.path);
+  }
+
+  if (parsed.selfTest) {
+    const state = runSelfTest(config, engineOptions);
     options.stdout.write(
-      `${renderSpike(engine.getState(), {
+      `${renderSpike(state.engine.getState(), {
         columns: 80,
         color: false,
+        now: config.mode === "time" ? config.time * 1000 : 12_000,
       })}\n`,
     );
     return;
@@ -71,10 +83,11 @@ function helpText(): string {
   return [
     "monkeytype-tui",
     "",
-    "A Phase 0 terminal spike for Monkeytype.",
+    "A local terminal typing test for Monkeytype.",
     "",
     "Usage:",
-    "  monkeytype-tui              Start the interactive hardcoded words test",
+    "  monkeytype-tui              Start with saved config or defaults",
+    "  monkeytype-tui --time 30    Start a 30 second test",
     "  monkeytype-tui --language english_1k --words 25",
     "  monkeytype-tui --quote-length short",
     "  monkeytype-tui --self-test  Render a completed non-interactive smoke test",
@@ -89,19 +102,24 @@ async function runInteractive(
     stdout: WriteStream;
   },
 ): Promise<void> {
-  const engine = new TypingEngine(options.engineOptions);
+  const state = createAppState(options.engineOptions);
   const render = (): void => {
     options.stdout.write(ansi.hideCursor);
     options.stdout.write(
-      renderSpike(engine.getState(), {
+      renderSpike(state.engine.getState(), {
         columns: options.stdout.columns ?? 80,
         color: options.stdout.hasColors(),
+        now: options.now(),
       }),
     );
   };
   const cleanup = (): void => {
     options.stdin.setRawMode(false);
     options.stdout.write(`${ansi.reset}${ansi.showCursor}\n`);
+  };
+  const tick = (): void => {
+    tickAppState(state, options.now());
+    render();
   };
 
   readline.emitKeypressEvents(options.stdin);
@@ -110,15 +128,24 @@ async function runInteractive(
   render();
 
   await new Promise<void>((resolve) => {
+    const interval = setInterval(tick, 250);
+    let done = false;
+    const finish = (): void => {
+      if (done) return;
+      done = true;
+      clearInterval(interval);
+      cleanup();
+      options.stdin.off("keypress", handleKeypress);
+      // oxlint-disable-next-line no-multiple-resolved -- guarded by `done`.
+      resolve();
+    };
     const handleKeypress = (
       sequence: string | undefined,
       key: readline.Key,
     ): void => {
       const event = normalizeKeypress(sequence, key, options.now());
-      if (handleEvent(engine, event)) {
-        cleanup();
-        options.stdin.off("keypress", handleKeypress);
-        resolve();
+      if (dispatchTerminalEvent(state, event)) {
+        finish();
         return;
       }
       render();
@@ -128,111 +155,41 @@ async function runInteractive(
   });
 }
 
-function handleEvent(engine: TypingEngine, event: TerminalInputEvent): boolean {
-  switch (event.type) {
-    case "insert":
-      engine.insertText(event.text, event.now);
-      return false;
-    case "deleteBackward":
-      engine.deleteBackward(event.now);
-      return false;
-    case "restart":
-      engine.restart(optionsForRestart(engine), event.now);
-      return false;
-    case "submit":
-      engine.finish(event.now);
-      return false;
-    case "quit":
-      return true;
-    case "noop":
-      return false;
-    default:
-      return false;
-  }
-}
-
-export function parseTuiArgs(argv: string[]): TuiArgs {
-  const args: TuiArgs = {
-    language: "english",
-    words: 4,
-    quoteLength: null,
-  };
-
-  for (let index = 0; index < argv.length; index++) {
-    const arg = argv[index];
-    const next = argv[index + 1];
-    if (arg === "--language" && next !== undefined) {
-      args.language = next;
-      index++;
-    } else if (arg === "--words" && next !== undefined) {
-      args.words = parseInteger(next, args.words, 1);
-      index++;
-    } else if (arg === "--quote-length" && next !== undefined) {
-      args.quoteLength = parseQuoteLength(next);
-      index++;
+function parseArgsOrExit(options: SpikeTuiOptions): ParsedTuiArgs | null {
+  try {
+    return parseTuiArgs(options.argv);
+  } catch (error) {
+    if (error instanceof CliArgumentError) {
+      options.stderr.write(`${error.message}\n`);
+      process.exitCode = error.exitCode;
+      return null;
     }
+    throw error;
+  }
+}
+
+async function resolveRuntimeConfig(parsed: ParsedTuiArgs): Promise<TuiConfig> {
+  const config = parsed.noConfig
+    ? { ...defaultTuiConfig }
+    : (await loadTuiConfig({ cliPath: parsed.configPath })).config;
+  return applyCliOverrides(config, parsed.overrides);
+}
+
+function runSelfTest(
+  config: TuiConfig,
+  engineOptions: TypingEngineOptions,
+): TuiAppState {
+  const state = createAppState(engineOptions);
+  const target = graphemes(state.engine.getState().target);
+  if (config.mode === "time") {
+    state.engine.insertText(target.slice(0, 16).join(""), 0);
+    tickAppState(state, config.time * 1000);
+    return state;
   }
 
-  return args;
-}
-
-export async function resolveEngineOptions(
-  args: TuiArgs,
-): Promise<TypingEngineOptions> {
-  if (args.quoteLength !== null) {
-    const language = quoteLanguageFromLanguage(args.language);
-    const quote = await pickQuote({
-      language,
-      lengthGroup: args.quoteLength,
-      seed: 0,
-    });
-    return {
-      generated: {
-        words: wordsFromText(quote.text),
-        source: "quote",
-        quoteId: quote.id,
-      },
-      config: {
-        mode: "quote",
-        mode2: quote.id,
-        language,
-      },
-    };
-  }
-
-  const language = await loadLanguage(args.language);
-  return {
-    words: language.words.slice(0, args.words),
-    config: {
-      mode: "words",
-      mode2: args.words,
-      language: language.name,
-    },
-  };
-}
-
-function optionsForRestart(engine: TypingEngine): TypingEngineOptions {
-  const state = engine.getState();
-  return {
-    generated: state.generated,
-    config: state.config,
-  };
-}
-
-function parseQuoteLength(value: string): number {
-  const named: Record<string, number> = {
-    short: 0,
-    medium: 1,
-    long: 2,
-    thicc: 3,
-  };
-  return named[value] ?? parseInteger(value, 0, 0);
-}
-
-function parseInteger(value: string, fallback: number, min: number): number {
-  const parsed = Number.parseInt(value, 10);
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.max(parsed, min);
+  state.engine.insertText(target.slice(0, -1).join(""), 0);
+  state.engine.insertText(target.at(-1) ?? "", 12_000);
+  return state;
 }
 
 function isInteractive(

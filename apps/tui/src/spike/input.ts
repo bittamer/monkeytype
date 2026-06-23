@@ -2,7 +2,7 @@ import type { Key } from "node:readline";
 
 export type TerminalInputEvent =
   | { type: "insert"; text: string; now: number }
-  | { type: "deleteBackward"; granularity: "char"; now: number }
+  | { type: "deleteBackward"; granularity: "char" | "word"; now: number }
   | { type: "restart"; now: number }
   | { type: "submit"; now: number }
   | { type: "quit"; now: number }
@@ -16,6 +16,10 @@ export function normalizeKeypress(
   if (key.ctrl === true && key.name === "c") return { type: "quit", now };
   if (key.name === "escape") return { type: "quit", now };
   if (key.ctrl === true && key.name === "r") return { type: "restart", now };
+  if (key.ctrl === true && key.name === "w") {
+    return { type: "deleteBackward", granularity: "word", now };
+  }
+  if (key.name === "tab") return { type: "restart", now };
   if (key.name === "backspace") {
     return { type: "deleteBackward", granularity: "char", now };
   }

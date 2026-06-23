@@ -14,7 +14,11 @@ export function validateInsert(
 ): InputValidationResult {
   const target = graphemes(targetText);
   const input = graphemes(inputText);
-  if (input.length >= target.length && config.mode !== "zen") {
+  if (
+    input.length >= target.length &&
+    config.mode !== "zen" &&
+    config.mode !== "time"
+  ) {
     return { accepted: false, reason: "finished" };
   }
 

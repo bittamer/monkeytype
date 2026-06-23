@@ -121,6 +121,42 @@ describe("TypingEngine", () => {
     expect(state.status).toBe("complete");
     expect(state.result?.durationSeconds).toBe(2);
   });
+
+  it("ticks time mode to completion without extra input", () => {
+    const engine = new TypingEngine({
+      words: ["one", "two", "three"],
+      config: { mode: "time", mode2: 2 },
+    });
+
+    expect(engine.tick(2_000)).toEqual([]);
+    engine.insertText("one", 1_000);
+    expect(engine.tick(2_999)).toEqual([]);
+    const events = engine.tick(3_000);
+    const state = engine.getState();
+
+    expect(events.map((event) => event.type)).toContain("testFinished");
+    expect(state.status).toBe("complete");
+    expect(state.result).toMatchObject({
+      durationSeconds: 2,
+      charStats: {
+        correct: 3,
+        incorrect: 0,
+        extra: 0,
+        missed: 0,
+      },
+    });
+  });
+
+  it("allows time mode input beyond the generated target", () => {
+    const engine = new TypingEngine({
+      words: ["a"],
+      config: { mode: "time", mode2: 10 },
+    });
+
+    engine.insertText("abc", 1_000);
+
+    expect(engine.getState().input).toBe("abc");
+  });
 });
 
 describe("stats helpers", () => {

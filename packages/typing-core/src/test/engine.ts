@@ -84,8 +84,9 @@ export class TypingEngine {
   }
 
   public deleteBackward(now: number): EngineEvent[] {
-    if (this.state.status === "complete" || this.state.status === "failed")
+    if (this.state.status === "complete" || this.state.status === "failed") {
       return [];
+    }
     const beforeWord = this.state.currentWordIndex;
     const deleted = deleteBackward(this.state.input, now);
     this.state.input = deleted.input;
@@ -105,8 +106,9 @@ export class TypingEngine {
   }
 
   public deleteBackwardWord(now: number): EngineEvent[] {
-    if (this.state.status === "complete" || this.state.status === "failed")
+    if (this.state.status === "complete" || this.state.status === "failed") {
       return [];
+    }
     const beforeWord = this.state.currentWordIndex;
     const deleted = deleteBackwardWord(this.state.input, now);
     this.state.input = deleted.input;
@@ -123,6 +125,12 @@ export class TypingEngine {
       });
     }
     return this.pushEvents(events);
+  }
+
+  public tick(now: number): EngineEvent[] {
+    if (this.state.status !== "running") return [];
+    if (!this.shouldFinish(now)) return [];
+    return this.finish(now);
   }
 
   public restart(
