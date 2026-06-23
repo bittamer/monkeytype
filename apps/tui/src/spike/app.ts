@@ -1,9 +1,25 @@
 import readline from "node:readline";
-import { TypingEngine } from "@monkeytype/typing-core";
+import {
+  loadLanguage,
+  pickQuote,
+  quoteLanguageFromLanguage,
+} from "@monkeytype/terminal-assets";
+import {
+  TypingEngine,
+  graphemes,
+  wordsFromText,
+  type TypingEngineOptions,
+} from "@monkeytype/typing-core";
 import type { ReadStream, WriteStream } from "node:tty";
 import { ansi } from "./ansi.js";
 import { normalizeKeypress, type TerminalInputEvent } from "./input.js";
 import { renderSpike } from "./render.js";
+
+export type TuiArgs = {
+  language: string;
+  words: number;
+  quoteLength: number | null;
+};
 
 export type SpikeTuiOptions = {
   argv: string[];
@@ -19,10 +35,13 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
     return;
   }
 
+  const engineOptions = await resolveEngineOptions(parseTuiArgs(options.argv));
+
   if (options.argv.includes("--self-test")) {
-    const engine = createDefaultEngine();
-    engine.insertText("the quick brown fo", 0);
-    engine.insertText("x", 12_000);
+    const engine = new TypingEngine(engineOptions);
+    const target = graphemes(engine.getState().target);
+    engine.insertText(target.slice(0, -1).join(""), 0);
+    engine.insertText(target.at(-1) ?? "", 12_000);
     options.stdout.write(
       `${renderSpike(engine.getState(), {
         columns: 80,
@@ -42,6 +61,7 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
 
   await runInteractive({
     ...options,
+    engineOptions,
     stdin: options.stdin,
     stdout: options.stdout,
   });
@@ -55,15 +75,21 @@ function helpText(): string {
     "",
     "Usage:",
     "  monkeytype-tui              Start the interactive hardcoded words test",
+    "  monkeytype-tui --language english_1k --words 25",
+    "  monkeytype-tui --quote-length short",
     "  monkeytype-tui --self-test  Render a completed non-interactive smoke test",
     "",
   ].join("\n");
 }
 
 async function runInteractive(
-  options: SpikeTuiOptions & { stdin: ReadStream; stdout: WriteStream },
+  options: SpikeTuiOptions & {
+    engineOptions: TypingEngineOptions;
+    stdin: ReadStream;
+    stdout: WriteStream;
+  },
 ): Promise<void> {
-  const engine = createDefaultEngine();
+  const engine = new TypingEngine(options.engineOptions);
   const render = (): void => {
     options.stdout.write(ansi.hideCursor);
     options.stdout.write(
@@ -111,7 +137,7 @@ function handleEvent(engine: TypingEngine, event: TerminalInputEvent): boolean {
       engine.deleteBackward(event.now);
       return false;
     case "restart":
-      engine.restart(defaultEngineOptions(), event.now);
+      engine.restart(optionsForRestart(engine), event.now);
       return false;
     case "submit":
       engine.finish(event.now);
@@ -125,15 +151,88 @@ function handleEvent(engine: TypingEngine, event: TerminalInputEvent): boolean {
   }
 }
 
-function createDefaultEngine(): TypingEngine {
-  return new TypingEngine(defaultEngineOptions());
+export function parseTuiArgs(argv: string[]): TuiArgs {
+  const args: TuiArgs = {
+    language: "english",
+    words: 4,
+    quoteLength: null,
+  };
+
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index];
+    const next = argv[index + 1];
+    if (arg === "--language" && next !== undefined) {
+      args.language = next;
+      index++;
+    } else if (arg === "--words" && next !== undefined) {
+      args.words = parseInteger(next, args.words, 1);
+      index++;
+    } else if (arg === "--quote-length" && next !== undefined) {
+      args.quoteLength = parseQuoteLength(next);
+      index++;
+    }
+  }
+
+  return args;
 }
 
-function defaultEngineOptions(): ConstructorParameters<typeof TypingEngine>[0] {
+export async function resolveEngineOptions(
+  args: TuiArgs,
+): Promise<TypingEngineOptions> {
+  if (args.quoteLength !== null) {
+    const language = quoteLanguageFromLanguage(args.language);
+    const quote = await pickQuote({
+      language,
+      lengthGroup: args.quoteLength,
+      seed: 0,
+    });
+    return {
+      generated: {
+        words: wordsFromText(quote.text),
+        source: "quote",
+        quoteId: quote.id,
+      },
+      config: {
+        mode: "quote",
+        mode2: quote.id,
+        language,
+      },
+    };
+  }
+
+  const language = await loadLanguage(args.language);
   return {
-    words: ["the", "quick", "brown", "fox"],
-    config: { mode: "words", mode2: 4 },
+    words: language.words.slice(0, args.words),
+    config: {
+      mode: "words",
+      mode2: args.words,
+      language: language.name,
+    },
   };
+}
+
+function optionsForRestart(engine: TypingEngine): TypingEngineOptions {
+  const state = engine.getState();
+  return {
+    generated: state.generated,
+    config: state.config,
+  };
+}
+
+function parseQuoteLength(value: string): number {
+  const named: Record<string, number> = {
+    short: 0,
+    medium: 1,
+    long: 2,
+    thicc: 3,
+  };
+  return named[value] ?? parseInteger(value, 0, 0);
+}
+
+function parseInteger(value: string, fallback: number, min: number): number {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(parsed, min);
 }
 
 function isInteractive(

@@ -23,6 +23,7 @@
     "lint-fast": "oxlint . --format agent"
   },
   "dependencies": {
+    "@monkeytype/terminal-assets": "workspace:*",
     "@monkeytype/typing-core": "workspace:*"
   },
   "devDependencies": {

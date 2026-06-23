@@ -1,6 +1,7 @@
 import { TypingEngine } from "@monkeytype/typing-core";
 import { describe, expect, it } from "vitest";
 import { stripAnsi } from "../spike/ansi.js";
+import { parseTuiArgs, resolveEngineOptions } from "../spike/app.js";
 import { normalizeKeypress } from "../spike/input.js";
 import { renderSpike } from "../spike/render.js";
 import { cellWidth, graphemes } from "../spike/unicode.js";
@@ -100,5 +101,60 @@ describe("Phase 0 terminal helpers", () => {
 
     expect(stripAnsi(rendered)).toContain("Monkeytype TUI");
     expect(stripAnsi(rendered)).toContain("wpm 12.00");
+  });
+});
+
+describe("TUI asset options", () => {
+  it("parses language, word count and quote length flags", () => {
+    expect(
+      parseTuiArgs([
+        "--language",
+        "english_1k",
+        "--words",
+        "25",
+        "--quote-length",
+        "medium",
+      ]),
+    ).toEqual({
+      language: "english_1k",
+      words: 25,
+      quoteLength: 1,
+    });
+    expect(
+      parseTuiArgs(["--words", "nope", "--quote-length", "also-nope"]),
+    ).toEqual({
+      language: "english",
+      words: 4,
+      quoteLength: 0,
+    });
+  });
+
+  it("resolves language words into core engine options", async () => {
+    const options = await resolveEngineOptions({
+      language: "english_1k",
+      words: 3,
+      quoteLength: null,
+    });
+
+    expect(options.words).toHaveLength(3);
+    expect(options.config).toMatchObject({
+      mode: "words",
+      mode2: 3,
+      language: "english_1k",
+    });
+  });
+
+  it("resolves quote length into quote-generated words", async () => {
+    const options = await resolveEngineOptions({
+      language: "english_1k",
+      words: 3,
+      quoteLength: 0,
+    });
+
+    expect(options.generated?.source).toBe("quote");
+    expect(options.config).toMatchObject({
+      mode: "quote",
+      language: "english",
+    });
   });
 });
