@@ -36,6 +36,10 @@ export function renderWords(
   snapshot: EngineSnapshot,
   options: RenderOptions,
 ): string {
+  if (snapshot.config.mode === "zen") {
+    return renderZenInput(snapshot, options);
+  }
+
   const target = graphemes(snapshot.target);
   const input = graphemes(snapshot.input);
   const output: string[] = [];
@@ -76,6 +80,29 @@ export function renderWords(
   return output.join("");
 }
 
+function renderZenInput(
+  snapshot: EngineSnapshot,
+  options: RenderOptions,
+): string {
+  const input = graphemes(snapshot.input);
+  if (input.length === 0) return "[type freely]";
+  const output: string[] = [];
+  let lineWidth = 0;
+  const maxColumns = Math.max(options.columns, 20);
+
+  for (const part of input) {
+    const width = cellWidth(part);
+    if (lineWidth + width > maxColumns) {
+      output.push("\n");
+      lineWidth = 0;
+    }
+    output.push(colorize(part, "text", options));
+    lineWidth += width;
+  }
+
+  return output.join("");
+}
+
 function renderSummary(snapshot: EngineSnapshot): string {
   const mode2 =
     snapshot.config.mode === "time"
@@ -95,6 +122,10 @@ function renderStatus(
       `time ${remainingSeconds(snapshot, options.now).toFixed(0)}s`,
       `chars ${typed}`,
     ].join("  ");
+  }
+
+  if (snapshot.config.mode === "zen") {
+    return [`status ${snapshot.status}`, `chars ${typed}`].join("  ");
   }
 
   return [

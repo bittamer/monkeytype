@@ -1,10 +1,22 @@
+import { readFile } from "node:fs/promises";
 import readline from "node:readline";
+import {
+  loadQuotes,
+  quoteLanguageFromLanguage,
+  type QuoteAsset,
+} from "@monkeytype/terminal-assets";
 import {
   openResultStore,
   type ResultStore,
   type SavedResult,
+  type SavedCustomText,
+  type FavoriteQuote,
 } from "@monkeytype/local-user-data";
-import { graphemes, type TypingEngineOptions } from "@monkeytype/typing-core";
+import {
+  graphemes,
+  type EngineSnapshot,
+  type TypingEngineOptions,
+} from "@monkeytype/typing-core";
 import type { ReadStream, WriteStream } from "node:tty";
 import {
   defaultTuiConfig,
@@ -43,51 +55,76 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
   const parsed = parseArgsOrExit(options);
   if (parsed === null) return;
 
-  if (parsed.help) {
-    options.stdout.write(helpText());
-    return;
+  try {
+    if (parsed.help) {
+      options.stdout.write(helpText());
+      return;
+    }
+
+    if (parsed.history || parsed.resultId !== undefined) {
+      await renderStoredResults(options, parsed);
+      return;
+    }
+
+    const config = await resolveRuntimeConfig(parsed);
+    if (await runLocalDataAction(options, parsed, config)) return;
+
+    const resultStore = await openResultStoreForConfig(parsed, config);
+    try {
+      if (parsed.saveCustomTextName !== undefined) {
+        await saveCustomText(options, resultStore, parsed, config);
+        if (!parsed.selfTest && !isInteractive(options.stdin, options.stdout)) {
+          return;
+        }
+      }
+
+      const engineOptions = await resolveEngineOptions(config, {
+        resultStore: resultStore ?? undefined,
+      });
+
+      if (parsed.saveConfig) {
+        const loaded = await loadTuiConfig({ cliPath: parsed.configPath });
+        await saveTuiConfig(config, loaded.path);
+      }
+
+      if (parsed.selfTest) {
+        const state = runSelfTest(config, engineOptions);
+        options.stdout.write(
+          `${renderSpike(state.engine.getState(), {
+            columns: 80,
+            color: false,
+            now: config.mode === "time" ? config.time * 1000 : 12_000,
+          })}\n`,
+        );
+        return;
+      }
+
+      if (!isInteractive(options.stdin, options.stdout)) {
+        options.stderr.write(
+          "monkeytype-tui needs an interactive TTY. Try --self-test for a non-interactive smoke test.\n",
+        );
+        process.exitCode = 1;
+        return;
+      }
+
+      await runInteractive({
+        ...options,
+        engineOptions,
+        config,
+        stdin: options.stdin,
+        stdout: options.stdout,
+      });
+    } finally {
+      resultStore?.close();
+    }
+  } catch (error) {
+    if (error instanceof CliArgumentError) {
+      options.stderr.write(`${error.message}\n`);
+      process.exitCode = error.exitCode;
+      return;
+    }
+    throw error;
   }
-
-  if (parsed.history || parsed.resultId !== undefined) {
-    await renderStoredResults(options, parsed);
-    return;
-  }
-
-  const config = await resolveRuntimeConfig(parsed);
-  const engineOptions = await resolveEngineOptions(config);
-
-  if (parsed.saveConfig) {
-    const loaded = await loadTuiConfig({ cliPath: parsed.configPath });
-    await saveTuiConfig(config, loaded.path);
-  }
-
-  if (parsed.selfTest) {
-    const state = runSelfTest(config, engineOptions);
-    options.stdout.write(
-      `${renderSpike(state.engine.getState(), {
-        columns: 80,
-        color: false,
-        now: config.mode === "time" ? config.time * 1000 : 12_000,
-      })}\n`,
-    );
-    return;
-  }
-
-  if (!isInteractive(options.stdin, options.stdout)) {
-    options.stderr.write(
-      "monkeytype-tui needs an interactive TTY. Try --self-test for a non-interactive smoke test.\n",
-    );
-    process.exitCode = 1;
-    return;
-  }
-
-  await runInteractive({
-    ...options,
-    engineOptions,
-    config,
-    stdin: options.stdin,
-    stdout: options.stdout,
-  });
 }
 
 function helpText(): string {
@@ -101,6 +138,8 @@ function helpText(): string {
     "  monkeytype-tui --time 30    Start a 30 second test",
     "  monkeytype-tui --language english_1k --words 25",
     "  monkeytype-tui --quote-length short",
+    "  monkeytype-tui --mode custom --custom-text 'one two'",
+    "  monkeytype-tui --mode zen",
     "  monkeytype-tui --history --mode words --language english",
     "  monkeytype-tui --self-test  Render a completed non-interactive smoke test",
     "",
@@ -160,6 +199,7 @@ async function runInteractive(
         terminal: process.env["TERM"] ?? null,
         terminalColumns: options.stdout.columns ?? null,
         terminalRows: options.stdout.rows ?? null,
+        practiceWords: practiceWordsFromSnapshot(snapshot),
       });
       savedResultId = saved.id;
     } catch {
@@ -266,6 +306,104 @@ async function renderStoredResults(
   }
 }
 
+async function runLocalDataAction(
+  options: SpikeTuiOptions,
+  parsed: ParsedTuiArgs,
+  config: TuiConfig,
+): Promise<boolean> {
+  if (
+    !parsed.listCustomTexts &&
+    parsed.deleteCustomTextName === undefined &&
+    parsed.favoriteQuoteId === undefined &&
+    parsed.unfavoriteQuoteId === undefined &&
+    !(
+      parsed.favoriteQuotes &&
+      !parsed.selfTest &&
+      parsed.overrides.mode !== "quote"
+    )
+  ) {
+    return false;
+  }
+
+  const store = await openResultStore();
+  try {
+    if (parsed.listCustomTexts) {
+      options.stdout.write(renderCustomTexts(store.listCustomTexts()));
+      return true;
+    }
+    if (parsed.deleteCustomTextName !== undefined) {
+      const deleted = store.deleteCustomText(parsed.deleteCustomTextName);
+      options.stdout.write(
+        deleted ? "Custom text deleted.\n" : "Custom text not found.\n",
+      );
+      return true;
+    }
+    if (parsed.favoriteQuoteId !== undefined) {
+      await assertQuoteExists(config.language, parsed.favoriteQuoteId);
+      const favorite = store.favoriteQuote(
+        quoteLanguageFromLanguage(config.language),
+        parsed.favoriteQuoteId,
+      );
+      options.stdout.write(
+        `Favorite quote saved: ${favorite.language} ${favorite.quoteId}\n`,
+      );
+      return true;
+    }
+    if (parsed.unfavoriteQuoteId !== undefined) {
+      store.unfavoriteQuote(
+        quoteLanguageFromLanguage(config.language),
+        parsed.unfavoriteQuoteId,
+      );
+      options.stdout.write("Favorite quote removed.\n");
+      return true;
+    }
+    if (parsed.favoriteQuotes) {
+      options.stdout.write(await renderFavoriteQuotes(store, config.language));
+      return true;
+    }
+  } finally {
+    store.close();
+  }
+
+  return false;
+}
+
+async function saveCustomText(
+  options: SpikeTuiOptions,
+  store: ResultStore | null,
+  parsed: ParsedTuiArgs,
+  config: TuiConfig,
+): Promise<void> {
+  if (store === null) {
+    throw new CliArgumentError("Local storage is unavailable");
+  }
+  if (config.customText === null) {
+    throw new CliArgumentError(
+      "--save-custom-text needs --custom-text or --custom-text-file",
+    );
+  }
+  const saved = store.saveCustomText({
+    name: parsed.saveCustomTextName as string,
+    text: config.customText,
+  });
+  options.stdout.write(`Custom text saved: ${saved.name}\n`);
+}
+
+async function openResultStoreForConfig(
+  parsed: ParsedTuiArgs,
+  config: TuiConfig,
+): Promise<ResultStore | null> {
+  if (
+    parsed.saveCustomTextName === undefined &&
+    config.customTextName === null &&
+    !config.practiceMissed &&
+    !config.favoriteQuotesOnly
+  ) {
+    return null;
+  }
+  return await openResultStore();
+}
+
 function renderHistory(results: SavedResult[]): string {
   if (results.length === 0) return "No local results.\n";
   return [
@@ -314,7 +452,12 @@ async function resolveRuntimeConfig(parsed: ParsedTuiArgs): Promise<TuiConfig> {
   const config = parsed.noConfig
     ? { ...defaultTuiConfig }
     : (await loadTuiConfig({ cliPath: parsed.configPath })).config;
-  return applyCliOverrides(config, parsed.overrides);
+  const withOverrides = applyCliOverrides(config, parsed.overrides);
+  if (parsed.customTextFile !== undefined) {
+    withOverrides.customText = await readLimitedTextFile(parsed.customTextFile);
+    withOverrides.mode = "custom";
+  }
+  return withOverrides;
 }
 
 function runSelfTest(
@@ -323,6 +466,11 @@ function runSelfTest(
 ): TuiAppState {
   const state = createAppState(engineOptions);
   const target = graphemes(state.engine.getState().target);
+  if (config.mode === "zen") {
+    state.engine.insertText("zen mode sample", 0);
+    state.engine.finish(12_000);
+    return state;
+  }
   if (config.mode === "time") {
     state.engine.insertText(target.slice(0, 16).join(""), 0);
     tickAppState(state, config.time * 1000);
@@ -332,6 +480,88 @@ function runSelfTest(
   state.engine.insertText(target.slice(0, -1).join(""), 0);
   state.engine.insertText(target.at(-1) ?? "", 12_000);
   return state;
+}
+
+async function readLimitedTextFile(filePath: string): Promise<string> {
+  const text = await readFile(filePath, "utf8");
+  if (text.trim().length === 0) {
+    throw new CliArgumentError("Custom text file is empty");
+  }
+  if (graphemes(text).length > 20_000) {
+    throw new CliArgumentError("Custom text file is too large");
+  }
+  return text;
+}
+
+function practiceWordsFromSnapshot(snapshot: EngineSnapshot): string[] {
+  if (snapshot.config.mode === "zen") return [];
+  const targetWords = snapshot.target.trim().split(/\s+/u).filter(Boolean);
+  const inputWords = snapshot.input.trim().split(/\s+/u).filter(Boolean);
+  const missed: string[] = [];
+  for (let index = 0; index < targetWords.length; index++) {
+    const targetWord = targetWords[index];
+    if (targetWord !== undefined && inputWords[index] !== targetWord) {
+      missed.push(targetWord);
+    }
+  }
+  return missed;
+}
+
+function renderCustomTexts(texts: SavedCustomText[]): string {
+  if (texts.length === 0) return "No saved custom texts.\n";
+  return [
+    "Monkeytype TUI Custom Texts",
+    "",
+    ...texts.map(
+      (text) =>
+        `${text.name}  ${wordCount(text.text)} words  ${graphemes(text.text).length} chars  updated ${text.updatedAt}`,
+    ),
+    "",
+  ].join("\n");
+}
+
+async function renderFavoriteQuotes(
+  store: ResultStore,
+  language: string,
+): Promise<string> {
+  const normalizedLanguage = quoteLanguageFromLanguage(language);
+  const favorites = store.listFavoriteQuotes(normalizedLanguage);
+  if (favorites.length === 0) return "No favorite quotes.\n";
+  const quotes = await loadQuotes(normalizedLanguage);
+  const lines = favorites.map((favorite) => {
+    const quote = quotes.quotes.find(
+      (candidate) => candidate.id === favorite.quoteId,
+    );
+    return renderFavoriteQuote(favorite, quote);
+  });
+  return ["Monkeytype TUI Favorite Quotes", "", ...lines, ""].join("\n");
+}
+
+function renderFavoriteQuote(
+  favorite: FavoriteQuote,
+  quote: QuoteAsset | undefined,
+): string {
+  if (quote === undefined) {
+    return `${favorite.language} ${favorite.quoteId}  missing asset`;
+  }
+  return `${favorite.language} ${quote.id}  ${quote.length} chars  ${quote.source}`;
+}
+
+async function assertQuoteExists(
+  language: string,
+  quoteId: number,
+): Promise<void> {
+  const normalizedLanguage = quoteLanguageFromLanguage(language);
+  const quotes = await loadQuotes(normalizedLanguage);
+  if (!quotes.quotes.some((quote) => quote.id === quoteId)) {
+    throw new CliArgumentError(
+      `Quote ${quoteId} not found for ${normalizedLanguage}`,
+    );
+  }
+}
+
+function wordCount(text: string): number {
+  return text.trim().split(/\s+/u).filter(Boolean).length;
 }
 
 function isInteractive(

@@ -157,6 +157,51 @@ describe("TypingEngine", () => {
 
     expect(engine.getState().input).toBe("abc");
   });
+
+  it("preserves custom target text and finishes it", () => {
+    const engine = new TypingEngine({
+      generated: {
+        source: "custom",
+        words: ["one", "two"],
+        targetText: "one\ntwo",
+      },
+      config: { mode: "custom", mode2: 2 },
+    });
+
+    engine.insertText("one\ntwo", 1_000);
+
+    expect(engine.getState()).toMatchObject({
+      status: "complete",
+      target: "one\ntwo",
+      result: {
+        mode: "custom",
+        mode2: 2,
+        accuracy: 100,
+      },
+    });
+  });
+
+  it("keeps zen mode open until manual finish", () => {
+    const engine = new TypingEngine({
+      generated: { source: "zen", words: [], targetText: "" },
+      config: { mode: "zen", mode2: 0 },
+    });
+
+    engine.insertText("free typing", 1_000);
+    engine.tick(60_000);
+    expect(engine.getState().status).toBe("running");
+
+    engine.finish(13_000);
+
+    expect(engine.getState()).toMatchObject({
+      status: "complete",
+      result: {
+        mode: "zen",
+        accuracy: 100,
+        durationSeconds: 12,
+      },
+    });
+  });
 });
 
 describe("stats helpers", () => {

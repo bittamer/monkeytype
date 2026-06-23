@@ -1,7 +1,8 @@
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { openResultStore } from "@monkeytype/local-user-data";
+import { loadQuotes } from "@monkeytype/terminal-assets";
 import { TypingEngine, type TypingResult } from "@monkeytype/typing-core";
 import { describe, expect, it } from "vitest";
 import { defaultTuiConfig } from "../config.js";
@@ -94,6 +95,9 @@ describe("Phase 0 terminal helpers", () => {
         now: 13,
       },
     );
+    expect(normalizeKeypress(undefined, { ctrl: true, name: "j" }, 14)).toEqual(
+      { type: "insert", text: "\n", now: 14 },
+    );
   });
 
   it("segments and measures common Unicode text", () => {
@@ -172,6 +176,38 @@ describe("TUI asset options", () => {
     );
   });
 
+  it("parses remaining mode flags", () => {
+    expect(
+      parseTuiArgs([
+        "--mode",
+        "custom",
+        "--custom-text",
+        "one two",
+        "--save-custom-text",
+        "daily",
+      ]),
+    ).toMatchObject({
+      saveCustomTextName: "daily",
+      overrides: {
+        mode: "custom",
+        customText: "one two",
+      },
+    });
+    expect(parseTuiArgs(["--mode", "zen"])).toMatchObject({
+      overrides: { mode: "zen" },
+    });
+    expect(parseTuiArgs(["--practice-missed", "result-1"])).toMatchObject({
+      overrides: {
+        mode: "custom",
+        practiceMissed: true,
+        practiceResultId: "result-1",
+      },
+    });
+    expect(parseTuiArgs(["--favorite-quote", "12"])).toMatchObject({
+      favoriteQuoteId: 12,
+    });
+  });
+
   it("resolves language words into core engine options", async () => {
     const options = await resolveEngineOptions({
       ...defaultTuiConfig,
@@ -217,6 +253,89 @@ describe("TUI asset options", () => {
       mode: "quote",
       language: "english",
     });
+  });
+
+  it("resolves custom, zen, favorite quote and practice modes", async () => {
+    const quotes = await loadQuotes("english");
+    const group = quotes.groups[0] as [number, number];
+    const favorite = quotes.quotes.find(
+      (quote) => quote.length >= group[0] && quote.length <= group[1],
+    ) as (typeof quotes.quotes)[number];
+    const store = await openResultStore({
+      databasePath: await tempDb(),
+      id: fixedIds(["custom-1", "result-1"]),
+    });
+    store.saveCustomText({ name: "daily", text: "saved custom text" });
+    store.favoriteQuote("english", favorite.id);
+    const saved = store.saveResult(result(), {
+      practiceWords: ["missed", "words"],
+    });
+
+    await expect(
+      resolveEngineOptions({
+        ...defaultTuiConfig,
+        mode: "custom",
+        customText: "one\ntwo",
+      }),
+    ).resolves.toMatchObject({
+      generated: {
+        source: "custom",
+        targetText: "one\ntwo",
+      },
+      config: { mode: "custom" },
+    });
+    await expect(
+      resolveEngineOptions(
+        {
+          ...defaultTuiConfig,
+          mode: "custom",
+          customTextName: "daily",
+        },
+        { resultStore: store },
+      ),
+    ).resolves.toMatchObject({
+      generated: { targetText: "saved custom text" },
+    });
+    await expect(
+      resolveEngineOptions(
+        {
+          ...defaultTuiConfig,
+          mode: "custom",
+          practiceMissed: true,
+          practiceResultId: saved.id,
+        },
+        { resultStore: store },
+      ),
+    ).resolves.toMatchObject({
+      generated: {
+        source: "practice",
+        targetText: "missed words",
+      },
+    });
+    await expect(
+      resolveEngineOptions({
+        ...defaultTuiConfig,
+        mode: "zen",
+      }),
+    ).resolves.toMatchObject({
+      generated: { source: "zen", targetText: "" },
+      config: { mode: "zen" },
+    });
+    await expect(
+      resolveEngineOptions(
+        {
+          ...defaultTuiConfig,
+          mode: "quote",
+          quoteLength: 0,
+          favoriteQuotesOnly: true,
+        },
+        { resultStore: store },
+      ),
+    ).resolves.toMatchObject({
+      generated: { source: "quote", quoteId: favorite.id },
+    });
+
+    store.close();
   });
 
   it("renders empty local history non-interactively", async () => {
@@ -293,6 +412,48 @@ describe("TUI asset options", () => {
     expect(detailOut.output()).toContain("duration 30.00s");
     expect(detailOut.output()).toContain("terminal xterm-256color 100x40");
   });
+
+  it("saves and lists custom text through the CLI facade", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
+    const filePath = path.join(dataDir, "custom.txt");
+    await writeFile(filePath, "from file text", "utf8");
+    const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
+    process.env["MONKEYTYPE_TUI_DATA_DIR"] = dataDir;
+    const saveOut = createBufferedStream();
+    const listOut = createBufferedStream();
+
+    try {
+      await runSpikeTui({
+        argv: [
+          "--custom-text-file",
+          filePath,
+          "--save-custom-text",
+          "file-sample",
+        ],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: saveOut,
+        stderr: createBufferedStream(),
+        now: () => 0,
+      });
+      await runSpikeTui({
+        argv: ["--list-custom-texts"],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: listOut,
+        stderr: createBufferedStream(),
+        now: () => 0,
+      });
+    } finally {
+      if (oldDataDir === undefined) {
+        delete process.env["MONKEYTYPE_TUI_DATA_DIR"];
+      } else {
+        process.env["MONKEYTYPE_TUI_DATA_DIR"] = oldDataDir;
+      }
+    }
+
+    expect(saveOut.output()).toContain("Custom text saved: file-sample");
+    expect(listOut.output()).toContain("file-sample");
+    expect(listOut.output()).toContain("3 words");
+  });
 });
 
 function createBufferedStream(): NodeJS.WriteStream & { output: () => string } {
@@ -315,6 +476,11 @@ function fixedIds(ids: string[]): () => string {
 function fixedDates(): () => Date {
   let second = 0;
   return () => new Date(Date.UTC(2026, 5, 23, 0, 0, second++));
+}
+
+async function tempDb(): Promise<string> {
+  const dir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-db-"));
+  return path.join(dir, "test.sqlite");
 }
 
 function result(overrides: Partial<TypingResult> = {}): TypingResult {

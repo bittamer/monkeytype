@@ -1,3 +1,5 @@
+/// <reference types="node" />
+
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -158,6 +160,58 @@ describe("result store", () => {
     expect(() => store.saveResult(result({ bailedOut: true }))).toThrow(
       "Invalid or bailed out results are not saved",
     );
+
+    store.close();
+  });
+
+  it("persists custom texts across store instances", async () => {
+    const databasePath = await tempDb();
+    const store = await openResultStore({
+      databasePath,
+      now: fixedDates(),
+      id: sequenceIds(),
+    });
+
+    const saved = store.saveCustomText({
+      name: "daily",
+      text: "one two three",
+    });
+    store.close();
+
+    const reopened = await openResultStore({ databasePath });
+
+    expect(reopened.getCustomText("daily")).toMatchObject({
+      id: saved.id,
+      name: "daily",
+      text: "one two three",
+    });
+    expect(reopened.listCustomTexts()[0]?.name).toBe("daily");
+    expect(reopened.deleteCustomText("daily")).toBe(true);
+    expect(reopened.getCustomText("daily")).toBeNull();
+
+    reopened.close();
+  });
+
+  it("stores favorite quotes and practice words", async () => {
+    const store = await openResultStore({
+      databasePath: await tempDb(),
+      now: fixedDates(),
+      id: sequenceIds(),
+    });
+
+    store.favoriteQuote("english", 101);
+    store.favoriteQuote("english", 101);
+    expect(store.isFavoriteQuote("english", 101)).toBe(true);
+    expect(store.listFavoriteQuotes("english")).toHaveLength(1);
+
+    const saved = store.saveResult(result(), {
+      practiceWords: ["alpha", "beta", "alpha", " "],
+    });
+    expect(store.getPracticeWords(saved.id)).toEqual(["alpha", "beta"]);
+    expect(store.getPracticeWords()).toEqual(["alpha", "beta"]);
+
+    store.unfavoriteQuote("english", 101);
+    expect(store.isFavoriteQuote("english", 101)).toBe(false);
 
     store.close();
   });

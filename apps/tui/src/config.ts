@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import type { CoreConfig } from "@monkeytype/typing-core";
 
-export type TuiMode = "words" | "time" | "quote";
+export type TuiMode = "words" | "time" | "quote" | "custom" | "zen";
 export type ColorMode = "auto" | "none" | "256" | "truecolor";
 export type QuickRestart = "off" | "esc" | "tab" | "enter";
 
@@ -12,6 +12,12 @@ export type TuiConfig = {
   time: number;
   words: number;
   quoteLength: 0 | 1 | 2 | 3;
+  quoteId: number | null;
+  favoriteQuotesOnly: boolean;
+  customText: string | null;
+  customTextName: string | null;
+  practiceMissed: boolean;
+  practiceResultId: string | null;
   language: string;
   punctuation: boolean;
   numbers: boolean;
@@ -55,6 +61,12 @@ export const defaultTuiConfig: TuiConfig = {
   time: 30,
   words: 50,
   quoteLength: 1,
+  quoteId: null,
+  favoriteQuotesOnly: false,
+  customText: null,
+  customTextName: null,
+  practiceMissed: false,
+  practiceResultId: null,
   language: "english",
   punctuation: false,
   numbers: false,
@@ -162,7 +174,7 @@ export function normalizeTuiConfig(value: unknown): TuiConfig {
   return {
     mode: readEnum(
       value["mode"],
-      ["words", "time", "quote"],
+      ["words", "time", "quote", "custom", "zen"],
       defaultTuiConfig.mode,
     ),
     time: readInteger(value["time"], defaultTuiConfig.time, 1, 3600),
@@ -171,6 +183,18 @@ export function normalizeTuiConfig(value: unknown): TuiConfig {
       value["quoteLength"],
       defaultTuiConfig.quoteLength,
     ),
+    quoteId: readNullableInteger(value["quoteId"], 0, Number.MAX_SAFE_INTEGER),
+    favoriteQuotesOnly: readBoolean(
+      value["favoriteQuotesOnly"],
+      defaultTuiConfig.favoriteQuotesOnly,
+    ),
+    customText: readNullableString(value["customText"]),
+    customTextName: readNullableString(value["customTextName"]),
+    practiceMissed: readBoolean(
+      value["practiceMissed"],
+      defaultTuiConfig.practiceMissed,
+    ),
+    practiceResultId: readNullableString(value["practiceResultId"]),
     language: readString(value["language"], defaultTuiConfig.language),
     punctuation: readBoolean(
       value["punctuation"],
@@ -238,12 +262,28 @@ function readInteger(
   return Math.min(Math.max(value, min), max);
 }
 
+function readNullableInteger(
+  value: unknown,
+  min: number,
+  max: number,
+): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "number" || !Number.isInteger(value)) return null;
+  return Math.min(Math.max(value, min), max);
+}
+
 function readBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
 
 function readString(value: unknown, fallback: string): string {
   return typeof value === "string" && value.length > 0 ? value : fallback;
+}
+
+function readNullableString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim();
+  return normalized.length > 0 ? normalized : null;
 }
 
 function readEnum<const T extends string>(

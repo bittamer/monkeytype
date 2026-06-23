@@ -1,8 +1,11 @@
 import {
+  loadQuotes,
   loadLanguage,
   pickQuote,
   quoteLanguageFromLanguage,
+  type QuoteAsset,
 } from "@monkeytype/terminal-assets";
+import type { ResultStore } from "@monkeytype/local-user-data";
 import {
   wordsFromText,
   type CoreConfigInput,
@@ -16,6 +19,13 @@ export type ParsedTuiArgs = {
   history: boolean;
   historyLimit: number;
   resultId?: string;
+  listCustomTexts: boolean;
+  deleteCustomTextName?: string;
+  customTextFile?: string;
+  saveCustomTextName?: string;
+  favoriteQuoteId?: number;
+  unfavoriteQuoteId?: number;
+  favoriteQuotes: boolean;
   configPath?: string;
   noConfig: boolean;
   saveConfig: boolean;
@@ -37,6 +47,8 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
     selfTest: false,
     history: false,
     historyLimit: 20,
+    listCustomTexts: false,
+    favoriteQuotes: false,
     noConfig: false,
     saveConfig: false,
     overrides: {},
@@ -65,6 +77,13 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
         parsed.resultId = readRequiredValue(arg, next);
         index++;
         break;
+      case "--list-custom-texts":
+        parsed.listCustomTexts = true;
+        break;
+      case "--delete-custom-text":
+        parsed.deleteCustomTextName = readRequiredValue(arg, next);
+        index++;
+        break;
       case "--config":
         parsed.configPath = readRequiredValue(arg, next);
         index++;
@@ -78,6 +97,33 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
       case "--mode":
         parsed.overrides.mode = readMode(next);
         index++;
+        break;
+      case "--custom-text":
+        parsed.overrides.customText = readRequiredValue(arg, next);
+        parsed.overrides.mode = "custom";
+        index++;
+        break;
+      case "--custom-text-file":
+        parsed.customTextFile = readRequiredValue(arg, next);
+        parsed.overrides.mode = "custom";
+        index++;
+        break;
+      case "--custom-text-name":
+        parsed.overrides.customTextName = readRequiredValue(arg, next);
+        parsed.overrides.mode = "custom";
+        index++;
+        break;
+      case "--save-custom-text":
+        parsed.saveCustomTextName = readRequiredValue(arg, next);
+        index++;
+        break;
+      case "--practice-missed":
+        parsed.overrides.practiceMissed = true;
+        parsed.overrides.mode = "custom";
+        if (next !== undefined && !next.startsWith("-")) {
+          parsed.overrides.practiceResultId = next;
+          index++;
+        }
         break;
       case "--language":
         parsed.overrides.language = readRequiredValue(arg, next);
@@ -97,6 +143,38 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
         parsed.overrides.quoteLength = readQuoteLength(next);
         parsed.overrides.mode = "quote";
         index++;
+        break;
+      case "--quote-id":
+        parsed.overrides.quoteId = readInteger(
+          arg,
+          next,
+          0,
+          Number.MAX_SAFE_INTEGER,
+        );
+        parsed.overrides.mode = "quote";
+        index++;
+        break;
+      case "--favorite-quote":
+        parsed.favoriteQuoteId = readInteger(
+          arg,
+          next,
+          0,
+          Number.MAX_SAFE_INTEGER,
+        );
+        index++;
+        break;
+      case "--unfavorite-quote":
+        parsed.unfavoriteQuoteId = readInteger(
+          arg,
+          next,
+          0,
+          Number.MAX_SAFE_INTEGER,
+        );
+        index++;
+        break;
+      case "--favorite-quotes":
+        parsed.favoriteQuotes = true;
+        parsed.overrides.favoriteQuotesOnly = true;
         break;
       case "--punctuation":
         parsed.overrides.punctuation = true;
@@ -131,26 +209,64 @@ export function applyCliOverrides(
 
 export async function resolveEngineOptions(
   config: TuiConfig,
+  context: { resultStore?: ResultStore } = {},
 ): Promise<TypingEngineOptions> {
   const coreConfig = coreConfigFromTui(config);
   if (config.mode === "quote") {
     const language = quoteLanguageFromLanguage(config.language);
-    const quote = await pickQuote({
-      language,
-      lengthGroup: config.quoteLength,
-      seed: 0,
-    });
+    const quote =
+      config.quoteId !== null
+        ? await quoteById(language, config.quoteId)
+        : config.favoriteQuotesOnly
+          ? await favoriteQuote(language, config, context.resultStore)
+          : await pickQuote({
+              language,
+              lengthGroup: config.quoteLength,
+              seed: 0,
+            });
     return {
       generated: {
         words: wordsFromText(quote.text),
         source: "quote",
         quoteId: quote.id,
+        targetText: quote.text,
       },
       config: {
         ...coreConfig,
         mode: "quote",
         mode2: quote.id,
         language,
+      },
+    };
+  }
+
+  if (config.mode === "custom") {
+    const custom = await resolveCustomText(config, context.resultStore);
+    return {
+      generated: {
+        words: wordsFromText(custom.text),
+        targetText: custom.text,
+        source: custom.source,
+      },
+      config: {
+        ...coreConfig,
+        mode: "custom",
+        mode2: wordsFromText(custom.text).length,
+      },
+    };
+  }
+
+  if (config.mode === "zen") {
+    return {
+      generated: {
+        words: [],
+        targetText: "",
+        source: "zen",
+      },
+      config: {
+        ...coreConfig,
+        mode: "zen",
+        mode2: 0,
       },
     };
   }
@@ -177,7 +293,9 @@ function coreConfigFromTui(config: TuiConfig): CoreConfigInput {
         ? config.time
         : config.mode === "words"
           ? config.words
-          : config.quoteLength,
+          : config.mode === "quote"
+            ? (config.quoteId ?? config.quoteLength)
+            : 0,
     language: config.language,
     punctuation: config.punctuation,
     numbers: config.numbers,
@@ -202,8 +320,95 @@ function repeatWords(words: string[], count: number): string[] {
 
 function readMode(value: string | undefined): TuiMode {
   const mode = readRequiredValue("--mode", value);
-  if (mode === "words" || mode === "time" || mode === "quote") return mode;
+  if (
+    mode === "words" ||
+    mode === "time" ||
+    mode === "quote" ||
+    mode === "custom" ||
+    mode === "zen"
+  ) {
+    return mode;
+  }
   throw new CliArgumentError(`Invalid mode: ${mode}`);
+}
+
+async function quoteById(
+  language: string,
+  quoteId: number,
+): Promise<QuoteAsset> {
+  const quotes = await loadQuotes(language);
+  const quote = quotes.quotes.find((candidate) => candidate.id === quoteId);
+  if (quote === undefined) {
+    throw new CliArgumentError(`Quote ${quoteId} not found for ${language}`);
+  }
+  return quote;
+}
+
+async function favoriteQuote(
+  language: string,
+  config: TuiConfig,
+  store: ResultStore | undefined,
+): Promise<QuoteAsset> {
+  if (store === undefined) {
+    throw new CliArgumentError("Favorite quote selection needs local storage");
+  }
+  const favorites = store.listFavoriteQuotes(language);
+  if (favorites.length === 0) {
+    throw new CliArgumentError(`No favorite quotes for ${language}`);
+  }
+  const quotes = await loadQuotes(language);
+  const group = quotes.groups[config.quoteLength] ?? quotes.groups[0];
+  const ids = new Set(favorites.map((favorite) => favorite.quoteId));
+  const quote = quotes.quotes.find(
+    (candidate) =>
+      ids.has(candidate.id) &&
+      group !== undefined &&
+      candidate.length >= group[0] &&
+      candidate.length <= group[1],
+  );
+  if (quote === undefined) {
+    throw new CliArgumentError(
+      `No favorite quotes for ${language} length ${config.quoteLength}`,
+    );
+  }
+  return quote;
+}
+
+async function resolveCustomText(
+  config: TuiConfig,
+  store: ResultStore | undefined,
+): Promise<{ text: string; source: "custom" | "practice" }> {
+  if (config.practiceMissed) {
+    if (store === undefined) {
+      throw new CliArgumentError("Missed-word practice needs local storage");
+    }
+    const words = store.getPracticeWords(config.practiceResultId ?? undefined);
+    if (words.length === 0) {
+      throw new CliArgumentError("No missed words available for practice");
+    }
+    return { text: words.join(" "), source: "practice" };
+  }
+
+  if (config.customTextName !== null) {
+    if (store === undefined) {
+      throw new CliArgumentError("Saved custom text needs local storage");
+    }
+    const saved = store.getCustomText(config.customTextName);
+    if (saved === null) {
+      throw new CliArgumentError(
+        `Custom text not found: ${config.customTextName}`,
+      );
+    }
+    return { text: saved.text, source: "custom" };
+  }
+
+  if (config.customText !== null) {
+    const text = config.customText.trim();
+    if (text.length === 0) throw new CliArgumentError("Custom text is empty");
+    return { text, source: "custom" };
+  }
+
+  throw new CliArgumentError("Custom mode needs custom text");
 }
 
 function readQuoteLength(value: string | undefined): 0 | 1 | 2 | 3 {

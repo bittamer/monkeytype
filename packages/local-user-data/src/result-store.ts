@@ -14,6 +14,7 @@ export type ResultContext = {
   terminal?: string | null;
   terminalColumns?: number | null;
   terminalRows?: number | null;
+  practiceWords?: string[];
 };
 
 export type SavedResult = {
@@ -37,6 +38,20 @@ export type PersonalBest = {
   resultId: string;
   wpm: number;
   accuracy: number;
+  createdAt: string;
+};
+
+export type SavedCustomText = {
+  id: string;
+  name: string;
+  text: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type FavoriteQuote = {
+  language: string;
+  quoteId: number;
   createdAt: string;
 };
 
@@ -76,6 +91,7 @@ export class ResultStore {
         result.wpm > currentPb.wpm ||
         (result.wpm === currentPb.wpm && result.accuracy > currentPb.accuracy);
       insertResult(this.db, id, createdAt, result, context);
+      replacePracticeWords(this.db, id, context.practiceWords ?? []);
       if (isPb) {
         upsertPersonalBest(this.db, pbKey, id, result, createdAt);
       }
@@ -157,6 +173,152 @@ export class ResultStore {
       .prepare("SELECT * FROM personal_bests WHERE pb_key = ?")
       .get(pbKey);
     return row === undefined ? null : rowToPersonalBest(row);
+  }
+
+  public saveCustomText(input: {
+    name: string;
+    text: string;
+  }): SavedCustomText {
+    const name = normalizeName(input.name, "custom text name");
+    const text = normalizeText(input.text, "custom text");
+    const existing = this.getCustomText(name);
+    const id = existing?.id ?? this.id();
+    const createdAt = existing?.createdAt ?? this.now().toISOString();
+    const updatedAt = this.now().toISOString();
+
+    this.db
+      .prepare(
+        `
+          INSERT INTO custom_texts(id, name, text, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT(name) DO UPDATE SET
+            text = excluded.text,
+            updated_at = excluded.updated_at
+        `,
+      )
+      .run(id, name, text, createdAt, updatedAt);
+
+    return { id, name, text, createdAt, updatedAt };
+  }
+
+  public listCustomTexts(limit = 20): SavedCustomText[] {
+    const normalizedLimit = Math.min(Math.max(limit, 1), 500);
+    return this.db
+      .prepare(
+        `
+          SELECT * FROM custom_texts
+          ORDER BY updated_at DESC, name ASC
+          LIMIT ?
+        `,
+      )
+      .all(normalizedLimit)
+      .map((row) => rowToCustomText(row));
+  }
+
+  public getCustomText(idOrName: string): SavedCustomText | null {
+    const row = this.db
+      .prepare("SELECT * FROM custom_texts WHERE id = ? OR name = ?")
+      .get(idOrName, idOrName);
+    return row === undefined ? null : rowToCustomText(row);
+  }
+
+  public deleteCustomText(idOrName: string): boolean {
+    const deleted = this.db
+      .prepare("DELETE FROM custom_texts WHERE id = ? OR name = ?")
+      .run(idOrName, idOrName);
+    return deleted.changes > 0;
+  }
+
+  public favoriteQuote(language: string, quoteId: number): FavoriteQuote {
+    const normalizedLanguage = normalizeName(language, "quote language");
+    const createdAt = this.now().toISOString();
+    this.db
+      .prepare(
+        `
+          INSERT INTO favorite_quotes(language, quote_id, created_at)
+          VALUES (?, ?, ?)
+          ON CONFLICT(language, quote_id) DO NOTHING
+        `,
+      )
+      .run(normalizedLanguage, quoteId, createdAt);
+    return {
+      language: normalizedLanguage,
+      quoteId,
+      createdAt,
+    };
+  }
+
+  public unfavoriteQuote(language: string, quoteId: number): void {
+    this.db
+      .prepare(
+        "DELETE FROM favorite_quotes WHERE language = ? AND quote_id = ?",
+      )
+      .run(normalizeName(language, "quote language"), quoteId);
+  }
+
+  public isFavoriteQuote(language: string, quoteId: number): boolean {
+    return (
+      this.db
+        .prepare(
+          "SELECT 1 FROM favorite_quotes WHERE language = ? AND quote_id = ?",
+        )
+        .get(normalizeName(language, "quote language"), quoteId) !== undefined
+    );
+  }
+
+  public listFavoriteQuotes(language?: string): FavoriteQuote[] {
+    const rows =
+      language === undefined
+        ? this.db
+            .prepare(
+              `
+                SELECT * FROM favorite_quotes
+                ORDER BY created_at DESC, language ASC, quote_id ASC
+              `,
+            )
+            .all()
+        : this.db
+            .prepare(
+              `
+                SELECT * FROM favorite_quotes
+                WHERE language = ?
+                ORDER BY created_at DESC, quote_id ASC
+              `,
+            )
+            .all(normalizeName(language, "quote language"));
+    return rows.map((row) => rowToFavoriteQuote(row));
+  }
+
+  public getPracticeWords(resultId?: string): string[] {
+    const id = resultId ?? this.latestPracticeResultId();
+    if (id === null) return [];
+    return this.db
+      .prepare(
+        `
+          SELECT word FROM result_practice_words
+          WHERE result_id = ?
+          ORDER BY position ASC
+        `,
+      )
+      .all(id)
+      .map((row) => assertString((row as Record<string, unknown>)["word"]));
+  }
+
+  private latestPracticeResultId(): string | null {
+    const row = this.db
+      .prepare(
+        `
+          SELECT result_practice_words.result_id
+          FROM result_practice_words
+          JOIN results ON results.id = result_practice_words.result_id
+          GROUP BY result_practice_words.result_id
+          ORDER BY results.created_at DESC, results.id DESC
+          LIMIT 1
+        `,
+      )
+      .get();
+    if (row === undefined) return null;
+    return assertString((row as Record<string, unknown>)["result_id"]);
   }
 
   public close(): void {
@@ -257,6 +419,39 @@ function applyV1Schema(db: DatabaseSync): void {
     INSERT OR IGNORE INTO schema_migrations(version, applied_at)
       VALUES (1, datetime('now'));
   `);
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS custom_texts (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      text TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS custom_texts_updated_at_idx
+      ON custom_texts(updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS favorite_quotes (
+      language TEXT NOT NULL,
+      quote_id INTEGER NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY(language, quote_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS favorite_quotes_created_at_idx
+      ON favorite_quotes(created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS result_practice_words (
+      result_id TEXT NOT NULL REFERENCES results(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL,
+      word TEXT NOT NULL,
+      PRIMARY KEY(result_id, position)
+    );
+
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+      VALUES (2, datetime('now'));
+  `);
 }
 
 function validateV1Schema(db: DatabaseSync): void {
@@ -298,11 +493,33 @@ function validateV1Schema(db: DatabaseSync): void {
     "accuracy",
     "created_at",
   ]);
+  assertTableColumns(db, "custom_texts", [
+    "id",
+    "name",
+    "text",
+    "created_at",
+    "updated_at",
+  ]);
+  assertTableColumns(db, "favorite_quotes", [
+    "language",
+    "quote_id",
+    "created_at",
+  ]);
+  assertTableColumns(db, "result_practice_words", [
+    "result_id",
+    "position",
+    "word",
+  ]);
 }
 
 function assertTableColumns(
   db: DatabaseSync,
-  table: "results" | "personal_bests",
+  table:
+    | "results"
+    | "personal_bests"
+    | "custom_texts"
+    | "favorite_quotes"
+    | "result_practice_words",
   requiredColumns: string[],
 ): void {
   const rows = db.prepare(`PRAGMA table_info(${table})`).all();
@@ -315,6 +532,22 @@ function assertTableColumns(
       `Local data schema is missing ${table} columns: ${missing.join(", ")}`,
     );
   }
+}
+
+function replacePracticeWords(
+  db: DatabaseSync,
+  resultId: string,
+  words: string[],
+): void {
+  db.prepare("DELETE FROM result_practice_words WHERE result_id = ?").run(
+    resultId,
+  );
+  const insert = db.prepare(
+    "INSERT INTO result_practice_words(result_id, position, word) VALUES (?, ?, ?)",
+  );
+  [...new Set(words.map((word) => word.trim()).filter(Boolean))]
+    .slice(0, 200)
+    .forEach((word, position) => insert.run(resultId, position, word));
 }
 
 function isValidForStorage(result: TypingResult): boolean {
@@ -419,6 +652,38 @@ function rowToPersonalBest(row: unknown): PersonalBest {
     accuracy: assertNumber(data["accuracy"]),
     createdAt: assertString(data["created_at"]),
   };
+}
+
+function rowToCustomText(row: unknown): SavedCustomText {
+  const data = row as Record<string, unknown>;
+  return {
+    id: assertString(data["id"]),
+    name: assertString(data["name"]),
+    text: assertString(data["text"]),
+    createdAt: assertString(data["created_at"]),
+    updatedAt: assertString(data["updated_at"]),
+  };
+}
+
+function rowToFavoriteQuote(row: unknown): FavoriteQuote {
+  const data = row as Record<string, unknown>;
+  return {
+    language: assertString(data["language"]),
+    quoteId: assertNumber(data["quote_id"]),
+    createdAt: assertString(data["created_at"]),
+  };
+}
+
+function normalizeName(value: string, label: string): string {
+  const normalized = value.trim();
+  if (normalized.length === 0) throw new Error(`${label} cannot be empty`);
+  return normalized;
+}
+
+function normalizeText(value: string, label: string): string {
+  const normalized = value.trim();
+  if (normalized.length === 0) throw new Error(`${label} cannot be empty`);
+  return normalized;
 }
 
 function assertString(value: unknown): string {

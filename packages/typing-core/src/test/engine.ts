@@ -52,9 +52,13 @@ export class TypingEngine {
 
     const events = this.state.status === "idle" ? this.start(now) : [];
     const beforeWord = this.state.currentWordIndex;
+    const targetText =
+      this.state.config.mode === "zen"
+        ? this.state.input + text
+        : this.state.target;
     const inserted = insertText(
       this.state.config,
-      this.state.target,
+      targetText,
       this.state.input,
       text,
       now,
@@ -158,7 +162,8 @@ export class TypingEngine {
     this.state.endedAt = now;
     const result = buildResult({
       config: this.state.config,
-      targetText: this.state.target,
+      targetText:
+        this.state.config.mode === "zen" ? this.state.input : this.state.target,
       inputText: this.state.input,
       eventLog: this.state.eventLog,
       startedAt: this.state.startedAt,
@@ -202,7 +207,7 @@ function createInitialState(
     status: "idle",
     config,
     words: [...generated.words],
-    target: targetFromWords(generated.words),
+    target: generated.targetText ?? targetFromWords(generated.words),
     input: "",
     currentWordIndex: 0,
     startedAt: null,

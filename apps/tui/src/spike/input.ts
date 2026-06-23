@@ -19,6 +19,9 @@ export function normalizeKeypress(
   if (key.ctrl === true && key.name === "w") {
     return { type: "deleteBackward", granularity: "word", now };
   }
+  if (key.ctrl === true && key.name === "j") {
+    return { type: "insert", text: "\n", now };
+  }
   if (key.name === "tab") return { type: "restart", now };
   if (key.name === "backspace") {
     return { type: "deleteBackward", granularity: "char", now };
