@@ -171,8 +171,29 @@ describe("TUI asset options", () => {
         time: 15,
       },
     });
+    expect(
+      parseTuiArgs([
+        "--theme",
+        "9009",
+        "--color-mode",
+        "256",
+        "--compact",
+        "--max-word-rows",
+        "3",
+      ]),
+    ).toMatchObject({
+      overrides: {
+        theme: "9009",
+        colorMode: "256",
+        compactMode: true,
+        maxWordRows: 3,
+      },
+    });
     expect(() => parseTuiArgs(["--words", "nope"])).toThrow(
       "--words must be an integer",
+    );
+    expect(() => parseTuiArgs(["--color-mode", "nope"])).toThrow(
+      "Invalid color mode: nope",
     );
   });
 

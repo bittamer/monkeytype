@@ -1,5 +1,5 @@
 import type { TuiConfig } from "../config.js";
-import { ansi, rgbBackground, serikaDarkTheme } from "../spike/ansi.js";
+import { ansi, background, colorize } from "../spike/ansi.js";
 import type { RenderOptions } from "./test.js";
 
 export function renderSettingsScreen(
@@ -27,15 +27,18 @@ export function renderSettingsScreen(
     "appearance",
     `  theme          ${config.theme}`,
     `  color          ${config.colorMode}`,
+    `  compact        ${onOff(config.compactMode)}`,
+    `  word rows      ${config.maxWordRows}`,
     "",
     "keys",
     "  w/t/q mode     p punctuation    n numbers",
     "  d difficulty   s stop errors    r save results",
+    "  c compact",
     "  +/- limit      enter/esc close",
   ];
 
-  const background = options.color ? rgbBackground(serikaDarkTheme.bg) : "";
-  return `${ansi.clear}${background}${lines.join("\n")}${ansi.reset}`;
+  lines[0] = colorize(lines[0] ?? "", "main", options);
+  return `${ansi.clear}${background(options)}${lines.join("\n")}${ansi.reset}`;
 }
 
 function onOff(value: boolean): string {

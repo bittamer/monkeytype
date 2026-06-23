@@ -92,6 +92,8 @@ describe("TUI config", () => {
           words: 25,
           quoteLength: 99,
           language: "english_1k",
+          compactMode: true,
+          maxWordRows: 99,
           unknown: true,
         },
       }),
@@ -101,6 +103,8 @@ describe("TUI config", () => {
       words: 25,
       quoteLength: 3,
       language: "english_1k",
+      compactMode: true,
+      maxWordRows: 20,
     });
   });
 

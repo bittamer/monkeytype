@@ -7,7 +7,7 @@ import {
   tickAppState,
 } from "../state/app-state.js";
 import { stripAnsi } from "../spike/ansi.js";
-import { renderApp, renderSpike } from "../spike/render.js";
+import { renderApp, renderSpike, renderWords } from "../spike/render.js";
 
 describe("TUI app state", () => {
   it("routes completed tests to result and restarts from result", () => {
@@ -123,6 +123,64 @@ describe("TUI time rendering", () => {
 
     expect(snapshot.status).toBe("running");
     expect(stripAnsi(rendered)).toContain("time 3s");
+  });
+
+  it("wraps words within narrow terminal columns", () => {
+    const engine = new TypingEngine({
+      words: ["alpha", "beta", "superlongword"],
+      config: { mode: "words", mode2: 3 },
+    });
+
+    const rendered = stripAnsi(
+      renderWords(engine.getState(), {
+        columns: 8,
+        color: false,
+        maxWordRows: 6,
+      }),
+    );
+
+    for (const line of rendered.split("\n")) {
+      expect(line.length).toBeLessThanOrEqual(8);
+    }
+  });
+
+  it("supports compact and terminal color modes", () => {
+    const engine = new TypingEngine({
+      words: ["one", "two"],
+      config: { mode: "words", mode2: 2 },
+    });
+    const snapshot = engine.getState();
+
+    expect(
+      stripAnsi(
+        renderSpike(snapshot, {
+          columns: 40,
+          rows: 8,
+          color: false,
+        }),
+      ),
+    ).not.toContain("Monkeytype TUI");
+    expect(
+      renderSpike(snapshot, {
+        columns: 40,
+        color: true,
+        colorMode: "truecolor",
+      }),
+    ).toContain("[38;2;");
+    expect(
+      renderSpike(snapshot, {
+        columns: 40,
+        color: true,
+        colorMode: "256",
+      }),
+    ).toContain("[38;5;");
+    expect(
+      renderSpike(snapshot, {
+        columns: 40,
+        color: true,
+        colorMode: "none",
+      }),
+    ).not.toContain("[38;");
   });
 
   it("renders settings, help and command palette screens", () => {

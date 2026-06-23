@@ -119,7 +119,7 @@ function normalizeThemeName(rawName: string): string {
 function parseThemeBody(body: string): Record<string, string> {
   const values: Record<string, string> = {};
   const valueRegex =
-    /(?<key>[A-Za-z]+):\s*(?<value>true|false|"#[0-9a-fA-F]{3,8}")/g;
+    /(?<key>[A-Za-z]+):\s*(?<value>true|false|"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")/g;
   for (const match of body.matchAll(valueRegex)) {
     const groups = match.groups;
     if (groups === undefined) continue;
@@ -137,7 +137,12 @@ function readColor(
   themeName: string,
 ): string {
   const value = values[key];
-  if (value === undefined || !/^#[0-9a-fA-F]{3,8}$/u.test(value)) {
+  if (
+    value === undefined ||
+    !/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/u.test(
+      value,
+    )
+  ) {
     throw new AssetValidationError(`${themeName}.${key} is not a hex color`);
   }
   return value;

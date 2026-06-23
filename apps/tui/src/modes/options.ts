@@ -11,7 +11,12 @@ import {
   type CoreConfigInput,
   type TypingEngineOptions,
 } from "@monkeytype/typing-core";
-import { defaultTuiConfig, type TuiConfig, type TuiMode } from "../config.js";
+import {
+  defaultTuiConfig,
+  type ColorMode,
+  type TuiConfig,
+  type TuiMode,
+} from "../config.js";
 
 export type ParsedTuiArgs = {
   help: boolean;
@@ -142,6 +147,24 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
         break;
       case "--language":
         parsed.overrides.language = readRequiredValue(arg, next);
+        index++;
+        break;
+      case "--theme":
+        parsed.overrides.theme = readRequiredValue(arg, next);
+        index++;
+        break;
+      case "--color-mode":
+        parsed.overrides.colorMode = readColorMode(next);
+        index++;
+        break;
+      case "--compact":
+        parsed.overrides.compactMode = true;
+        break;
+      case "--no-compact":
+        parsed.overrides.compactMode = false;
+        break;
+      case "--max-word-rows":
+        parsed.overrides.maxWordRows = readInteger(arg, next, 1, 20);
         index++;
         break;
       case "--words":
@@ -345,6 +368,19 @@ function readMode(value: string | undefined): TuiMode {
     return mode;
   }
   throw new CliArgumentError(`Invalid mode: ${mode}`);
+}
+
+function readColorMode(value: string | undefined): ColorMode {
+  const colorMode = readRequiredValue("--color-mode", value);
+  if (
+    colorMode === "auto" ||
+    colorMode === "none" ||
+    colorMode === "256" ||
+    colorMode === "truecolor"
+  ) {
+    return colorMode;
+  }
+  throw new CliArgumentError(`Invalid color mode: ${colorMode}`);
 }
 
 async function quoteById(

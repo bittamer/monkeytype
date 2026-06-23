@@ -259,6 +259,9 @@ function applySettingsKey(state: TuiAppState, text: string, now: number): void {
     case "r":
       state.config.resultSaving = !state.config.resultSaving;
       break;
+    case "c":
+      state.config.compactMode = !state.config.compactMode;
+      break;
     case "+":
       adjustLimit(state, 1, now);
       break;

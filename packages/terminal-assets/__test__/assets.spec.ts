@@ -107,10 +107,19 @@ describe("terminal assets", () => {
   it("parses theme constants and css override presence", async () => {
     await expect(listThemes()).resolves.toContain("9009");
     const theme = await loadTheme("9009");
+    const serika = await loadTheme("serika_dark");
+    const slambook = await loadTheme("slambook");
 
     expect(theme.bg).toBe("#eeebe2");
     expect(theme.hasCss).toBe(true);
     expect(theme.cssPath).toContain("9009.css");
+    expect(serika).toMatchObject({
+      bg: "#323437",
+      main: "#e2b714",
+      sub: "#646669",
+      text: "#d1d0c5",
+    });
+    expect(slambook.sub).toBe("#1c82adc4");
     await expect(loadThemeCss("9009")).resolves.toContain("[data-nav-item]");
   });
 

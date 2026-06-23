@@ -1,6 +1,7 @@
 export { TypingEngine } from "@monkeytype/typing-core";
 export * from "./config.js";
 export * from "./modes/options.js";
+export * from "./screens/result-chart.js";
 export * from "./screens/result.js";
 export * from "./screens/test.js";
 export * from "./spike/ansi.js";

@@ -1,9 +1,9 @@
 import type { EngineSnapshot } from "@monkeytype/typing-core";
-import { ansi, rgbBackground, serikaDarkTheme } from "../spike/ansi.js";
+import { ansi, background, colorize } from "../spike/ansi.js";
+import { renderResultChart } from "./result-chart.js";
+import type { RenderOptions } from "./test.js";
 
-export type ResultRenderOptions = {
-  color: boolean;
-};
+export type ResultRenderOptions = RenderOptions;
 
 export function renderResultScreen(
   snapshot: EngineSnapshot,
@@ -14,7 +14,7 @@ export function renderResultScreen(
     result === null
       ? ["Monkeytype TUI", "", "No result yet."]
       : [
-          "Monkeytype TUI",
+          colorize("Monkeytype TUI", "main", options),
           "Result",
           "",
           `wpm ${result.wpm.toFixed(2)}  raw ${result.rawWpm.toFixed(2)}  acc ${result.accuracy.toFixed(2)}%`,
@@ -22,9 +22,10 @@ export function renderResultScreen(
           `chars ${result.charStats.correct}/${result.charStats.incorrect}/${result.charStats.extra}/${result.charStats.missed}`,
           `mode ${result.mode} ${result.mode2}  ${result.language}`,
           "",
+          renderResultChart(result.chartData, options),
+          "",
           "enter/tab restart  esc/ctrl+c quit",
         ];
 
-  const background = options.color ? rgbBackground(serikaDarkTheme.bg) : "";
-  return `${ansi.clear}${background}${lines.join("\n")}${ansi.reset}`;
+  return `${ansi.clear}${background(options)}${lines.join("\n")}${ansi.reset}`;
 }

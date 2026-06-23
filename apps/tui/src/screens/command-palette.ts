@@ -1,5 +1,5 @@
 import type { TuiConfig } from "../config.js";
-import { ansi, rgbBackground, serikaDarkTheme } from "../spike/ansi.js";
+import { ansi, background, colorize } from "../spike/ansi.js";
 import type { RenderOptions } from "./test.js";
 
 export function renderCommandPaletteScreen(
@@ -22,8 +22,8 @@ export function renderCommandPaletteScreen(
     "enter/esc close",
   ];
 
-  const background = options.color ? rgbBackground(serikaDarkTheme.bg) : "";
-  return `${ansi.clear}${background}${lines.join("\n")}${ansi.reset}`;
+  lines[0] = colorize(lines[0] ?? "", "main", options);
+  return `${ansi.clear}${background(options)}${lines.join("\n")}${ansi.reset}`;
 }
 
 function onOff(value: boolean): string {

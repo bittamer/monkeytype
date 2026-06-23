@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
 import readline from "node:readline";
 import {
+  AssetValidationError,
+  loadTheme,
   loadQuotes,
   quoteLanguageFromLanguage,
   type QuoteAsset,
@@ -39,9 +41,16 @@ import {
   tickAppState,
   type TuiAppState,
 } from "../state/app-state.js";
-import { ansi } from "./ansi.js";
+import { renderResultChart } from "../screens/result-chart.js";
+import {
+  ansi,
+  resolveColorMode,
+  themeFromTerminalTheme,
+  type AnsiTheme,
+  type ResolvedColorMode,
+} from "./ansi.js";
 import { normalizeKeypress } from "./input.js";
-import { renderApp, renderSpike } from "./render.js";
+import { renderApp, renderSpike, type RenderOptions } from "./render.js";
 
 export { parseTuiArgs, resolveEngineOptions };
 
@@ -85,6 +94,7 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
       const engineOptions = await resolveEngineOptions(config, {
         resultStore: resultStore ?? undefined,
       });
+      const theme = await resolveTheme(config.theme);
 
       if (parsed.saveConfig) {
         await saveTuiConfig(config, runtimeConfig.path);
@@ -95,7 +105,12 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
         options.stdout.write(
           `${renderSpike(state.engine.getState(), {
             columns: 80,
+            rows: 24,
             color: false,
+            theme,
+            compact: config.compactMode,
+            maxWordRows: config.maxWordRows,
+            showCommandHints: config.showCommandHints,
             now: config.mode === "time" ? config.time * 1000 : 12_000,
           })}\n`,
         );
@@ -115,6 +130,7 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
         engineOptions,
         config,
         configPath: parsed.noConfig ? null : runtimeConfig.path,
+        theme,
         stdin: options.stdin,
         stdout: options.stdout,
       });
@@ -144,6 +160,8 @@ function helpText(): string {
     "  monkeytype-tui --quote-length short",
     "  monkeytype-tui --mode custom --custom-text 'one two'",
     "  monkeytype-tui --mode zen",
+    "  monkeytype-tui --theme serika_dark --color-mode truecolor",
+    "  monkeytype-tui --compact --max-word-rows 3",
     "  monkeytype-tui --show-config",
     "  monkeytype-tui --export-config config.json",
     "  monkeytype-tui --import-config config.json",
@@ -158,6 +176,7 @@ async function runInteractive(
     engineOptions: TypingEngineOptions;
     config: TuiConfig;
     configPath: string | null;
+    theme: AnsiTheme;
     stdin: ReadStream;
     stdout: WriteStream;
   },
@@ -176,13 +195,7 @@ async function runInteractive(
   let resultSavingDisabled = false;
   const render = (): void => {
     options.stdout.write(ansi.hideCursor);
-    options.stdout.write(
-      renderApp(state, {
-        columns: options.stdout.columns ?? 80,
-        color: options.stdout.hasColors(),
-        now: options.now(),
-      }),
-    );
+    options.stdout.write(renderApp(state, renderOptions(options, state)));
   };
   const cleanup = (): void => {
     resultStore?.close();
@@ -230,6 +243,7 @@ async function runInteractive(
   let handleKeypress:
     | ((sequence: string | undefined, key: readline.Key) => void)
     | null = null;
+  let handleResize: (() => void) | null = null;
 
   try {
     render();
@@ -245,6 +259,10 @@ async function runInteractive(
         if (handleKeypress !== null) {
           options.stdin.off("keypress", handleKeypress);
           handleKeypress = null;
+        }
+        if (handleResize !== null) {
+          options.stdout.off("resize", handleResize);
+          handleResize = null;
         }
       };
       const finish = (): void => {
@@ -286,15 +304,59 @@ async function runInteractive(
         }
       };
       options.stdin.on("keypress", handleKeypress);
+      handleResize = (): void => {
+        try {
+          render();
+        } catch (error) {
+          fail(error);
+        }
+      };
+      options.stdout.on("resize", handleResize);
     });
   } finally {
     if (interval !== null) clearInterval(interval);
     if (handleKeypress !== null) {
       options.stdin.off("keypress", handleKeypress);
     }
+    if (handleResize !== null) {
+      options.stdout.off("resize", handleResize);
+    }
     cleanup();
     await saveInteractiveConfig(state.config, initialConfig, options);
   }
+}
+
+function renderOptions(
+  options: SpikeTuiOptions & {
+    config: TuiConfig;
+    theme: AnsiTheme;
+    stdout: WriteStream;
+  },
+  state: TuiAppState,
+): RenderOptions {
+  const colorMode = terminalColorMode(state.config, options.stdout);
+  return {
+    columns: options.stdout.columns ?? 80,
+    rows: options.stdout.rows ?? 24,
+    color: colorMode !== "none",
+    colorMode,
+    theme: options.theme,
+    compact: state.config.compactMode,
+    maxWordRows: state.config.maxWordRows,
+    showCommandHints: state.config.showCommandHints,
+    now: options.now(),
+  };
+}
+
+function terminalColorMode(
+  config: TuiConfig,
+  stdout: WriteStream,
+): ResolvedColorMode {
+  return resolveColorMode(config.colorMode, {
+    color: stdout.hasColors(),
+    color256: stdout.hasColors(256),
+    colorDepth: stdout.getColorDepth(),
+  });
 }
 
 async function saveInteractiveConfig(
@@ -479,6 +541,10 @@ function renderHistory(results: SavedResult[]): string {
 function renderStoredResult(saved: SavedResult | null): string {
   if (saved === null) return "Result not found.\n";
   const result = saved.result;
+  const chart = renderResultChart(result.chartData, {
+    columns: saved.terminalColumns ?? 80,
+    color: false,
+  });
   return [
     "Monkeytype TUI Result",
     "",
@@ -490,6 +556,8 @@ function renderStoredResult(saved: SavedResult | null): string {
     `chars ${result.charStats.correct}/${result.charStats.incorrect}/${result.charStats.extra}/${result.charStats.missed}`,
     `pb ${saved.isPb ? "yes" : "no"}`,
     `terminal ${saved.terminal ?? "unknown"} ${saved.terminalColumns ?? "?"}x${saved.terminalRows ?? "?"}`,
+    "",
+    chart,
     "",
   ].join("\n");
 }
@@ -569,6 +637,17 @@ async function readImportConfig(filePath: string): Promise<TuiConfig> {
     throw error;
   }
   return normalizeStoredConfig(parsed);
+}
+
+async function resolveTheme(name: string): Promise<AnsiTheme> {
+  try {
+    return themeFromTerminalTheme(await loadTheme(name));
+  } catch (error) {
+    if (error instanceof AssetValidationError) {
+      throw new CliArgumentError(error.message);
+    }
+    throw error;
+  }
 }
 
 async function readLimitedTextFile(filePath: string): Promise<string> {

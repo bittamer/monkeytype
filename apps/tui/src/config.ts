@@ -34,6 +34,8 @@ export type TuiConfig = {
   theme: string;
   layout: string;
   colorMode: ColorMode;
+  compactMode: boolean;
+  maxWordRows: number;
   showStatusBar: boolean;
   showCommandHints: boolean;
   confirmQuit: boolean;
@@ -84,6 +86,8 @@ export const defaultTuiConfig: TuiConfig = {
   theme: "serika_dark",
   layout: "default",
   colorMode: "auto",
+  compactMode: false,
+  maxWordRows: 5,
   showStatusBar: true,
   showCommandHints: true,
   confirmQuit: true,
@@ -244,6 +248,16 @@ export function normalizeTuiConfig(value: unknown): TuiConfig {
       value["colorMode"],
       ["auto", "none", "256", "truecolor"],
       defaultTuiConfig.colorMode,
+    ),
+    compactMode: readBoolean(
+      value["compactMode"],
+      defaultTuiConfig.compactMode,
+    ),
+    maxWordRows: readInteger(
+      value["maxWordRows"],
+      defaultTuiConfig.maxWordRows,
+      1,
+      20,
     ),
     showStatusBar: readBoolean(
       value["showStatusBar"],
