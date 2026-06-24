@@ -1,36 +1,31 @@
-api:
-  - changed-files:
-      - any-glob-to-any-file:
-          - "frontend/src/ts/ape/**/*"
-          - "backend/src/api/**/*"
-
 assets:
-  - all:
-      - changed-files:
-          - any-glob-to-any-file: "frontend/static/**/*"
-          - all-globs-to-all-files: "!frontend/static/**/*.html"
-
-backend:
   - changed-files:
-      - any-glob-to-any-file: "backend/**/*"
+      - any-glob-to-any-file: "packages/terminal-assets/assets/**/*"
+
+tui:
+  - changed-files:
+      - any-glob-to-any-file: "apps/tui/**/*"
 
 docs:
   - changed-files:
       - any-glob-to-any-file: "**/*.md"
 
-frontend:
-  - changed-files:
-      - any-glob-to-any-file: "frontend/**/*"
-
 packages:
   - changed-files:
       - any-glob-to-any-file: "packages/**/*"
 
-"local dev":
+ci:
+  - changed-files:
+      - any-glob-to-any-file: ".github/**/*"
+
+tooling:
   - changed-files:
       - any-glob-to-any-file:
+          - "package.json"
+          - "pnpm-lock.yaml"
+          - "pnpm-workspace.yaml"
           - "**/turbo.json"
           - "**/tsconfig.json"
           - "**/knip.json"
-          - "**/.prettierrc.json"
+          - "**/.oxfmtrc.json"
           - "**/.oxlintrc.json"

@@ -1,28 +1,38 @@
 # Monkeytype AI Coding Instructions
 
-Make the responses extremely concise. Sacrifice grammar for the sake of concision.
+Make responses extremely concise. Sacrifice grammar for concision.
 
 ## Architecture
-**Monorepo**: pnpm + Turborepo with frontend (Vite + SolidJS), backend (Express + MongoDB + Redis), and shared packages.
+
+TUI-only pnpm + Turborepo workspace.
+
+Retained apps/packages:
+
+- `apps/tui`
+- `packages/typing-core`
+- `packages/terminal-assets`
+- `packages/local-user-data`
+- `packages/tsup-config`
+- `packages/typescript-config`
 
 ## Commands
-All commands support `-fe`, `-be`, `-pkg` suffixes for targeted execution:
+
 ```bash
-pnpm run lint-fe    # Frontend linting
-pnpm run test-be    # Backend + integration tests  
-pnpm run build-pkg  # Packages only
-pnpm run dev        # All workspaces with hot reload
+pnpm check-tui
+pnpm test-tui
+pnpm build-tui
+pnpm lint-tui
+pnpm smoke-tui
+pnpm smoke-tui-package
 ```
 
-## SolidJS Migration
-Frontend is partially migrated - new components use SolidJS (`.tsx`), legacy code remains vanilla JS. 
-
-## Debug Tips
-- Type/lint errors: Run `pnpm run lint` (OXLint is source of truth, not tsc)
+Use `pnpm oxlint --type-aware --type-check` for type-aware checks. When running oxlint directly, include `--format agent`.
 
 ## Key Files
-- `turbo.json`: Task deps and caching
-- `frontend/src/ts/config-metadata.ts`: Config validation rules
-- `packages/contracts/src/index.ts`: API contract structure
-- `packages/funbox/src/list.ts`: All funbox definitions
-- `backend/src/api/routes/index.ts`: ts-rest setup
+
+- `apps/tui/src/cli.ts`: CLI entry
+- `apps/tui/src/spike/app.ts`: interactive TUI runtime
+- `apps/tui/src/config.ts`: local config
+- `packages/typing-core/src`: typing engine
+- `packages/terminal-assets/assets`: languages, quotes, themes
+- `packages/local-user-data/src`: local stats persistence

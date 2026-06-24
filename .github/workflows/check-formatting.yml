@@ -25,23 +25,25 @@ jobs:
       - name: Full checkout
         uses: actions/checkout@v6
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
           version: ${{ env.PNPM_VERSION }}
 
-      - name: Install formatter
-        run: pnpm install -D -w oxfmt
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Get changed files
         id: get-changed-files
         uses: actions/github-script@v7
         with:
+          result-encoding: string
           script: |
             const changedFiles = await github.paginate(
               github.rest.pulls.listFiles,
@@ -53,9 +55,10 @@ jobs:
             );
             return changedFiles.filter(file=> file.status !== "removed").map(file => file.filename).join(' ');
 
-      - name: Check formatting (changed files)
+      - name: Check formatting
+        env:
+          CHANGED_FILES: ${{ steps.get-changed-files.outputs.result }}
         run: |
-          CHANGED_FILES=$(echo ${{ steps.get-changed-files.outputs.result }})
           if [ -n "$CHANGED_FILES" ]; then
-            pnpm oxfmt $CHANGED_FILES --check --no-error-on-unmatched-pattern
+            echo "$CHANGED_FILES" | tr ' ' '\n' | xargs pnpm oxfmt --check --no-error-on-unmatched-pattern
           fi
