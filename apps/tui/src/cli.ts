@@ -22,9 +22,9 @@ async function setDefaultPackagedAssetsDir(): Promise<void> {
   const distDir = path.dirname(fileURLToPath(import.meta.url));
   const assetsDir = path.join(distDir, "assets");
   try {
-    await access(path.join(assetsDir, "theme-constants", "themes.ts"));
+    await access(path.join(assetsDir, "themes.json"));
     process.env[assetsEnvKey] = assetsDir;
   } catch {
-    // Source runs fall back to repo-local frontend/static assets.
+    // Source runs fall back to repo-local terminal asset data.
   }
 }

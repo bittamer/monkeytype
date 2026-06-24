@@ -42,10 +42,16 @@ export async function loadQuotes(language: string): Promise<QuotesAsset> {
   }
   const paths = await resolveAssetPaths();
   const filePath = path.join(paths.quotes, `${normalizedLanguage}.json`);
-  const data = assertObject(
-    JSON.parse(await readFile(filePath, "utf8")),
-    normalizedLanguage,
-  );
+  let raw: string;
+  try {
+    raw = await readFile(filePath, "utf8");
+  } catch (error) {
+    if (isNotFoundError(error)) {
+      throw new AssetValidationError(`Unknown quote language: ${language}`);
+    }
+    throw error;
+  }
+  const data = assertObject(JSON.parse(raw), normalizedLanguage);
   const quotesRaw = data["quotes"];
   if (!Array.isArray(quotesRaw)) {
     throw new AssetValidationError(
@@ -177,4 +183,13 @@ function validateGroups(groups: [number, number][], language: string): void {
       throw new AssetValidationError(`${language}.groups must be contiguous`);
     }
   }
+}
+
+function isNotFoundError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "ENOENT"
+  );
 }

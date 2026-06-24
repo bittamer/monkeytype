@@ -3,12 +3,10 @@ import path from "node:path";
 
 export type AssetPaths = {
   repoRoot: string;
-  staticRoot: string;
+  assetRoot: string;
   languages: string;
   quotes: string;
-  themesCss: string;
-  themeConstants: string;
-  layouts: string;
+  themes: string;
 };
 
 let cachedPaths: AssetPaths | undefined;
@@ -35,21 +33,18 @@ export function clearAssetPathCacheForTests(): void {
 }
 
 function repoAssetPaths(repoRoot: string): AssetPaths {
+  const assetRoot = path.join(
+    repoRoot,
+    "packages",
+    "terminal-assets",
+    "assets",
+  );
   return {
     repoRoot,
-    staticRoot: path.join(repoRoot, "frontend", "static"),
-    languages: path.join(repoRoot, "frontend", "static", "languages"),
-    quotes: path.join(repoRoot, "frontend", "static", "quotes"),
-    themesCss: path.join(repoRoot, "frontend", "static", "themes"),
-    themeConstants: path.join(
-      repoRoot,
-      "frontend",
-      "src",
-      "ts",
-      "constants",
-      "themes.ts",
-    ),
-    layouts: path.join(repoRoot, "frontend", "static", "layouts"),
+    assetRoot,
+    languages: path.join(assetRoot, "languages"),
+    quotes: path.join(assetRoot, "quotes"),
+    themes: path.join(assetRoot, "themes.json"),
   };
 }
 
@@ -62,12 +57,10 @@ async function packagedAssetPaths(
   }
   return {
     repoRoot: path.dirname(assetRoot),
-    staticRoot: assetRoot,
+    assetRoot,
     languages: path.join(assetRoot, "languages"),
     quotes: path.join(assetRoot, "quotes"),
-    themesCss: path.join(assetRoot, "themes"),
-    themeConstants: path.join(assetRoot, "theme-constants", "themes.ts"),
-    layouts: path.join(assetRoot, "layouts"),
+    themes: path.join(assetRoot, "themes.json"),
   };
 }
 
@@ -75,9 +68,7 @@ async function isPackagedAssetRoot(assetRoot: string): Promise<boolean> {
   const checks = await Promise.all([
     exists(path.join(assetRoot, "languages")),
     exists(path.join(assetRoot, "quotes")),
-    exists(path.join(assetRoot, "themes")),
-    exists(path.join(assetRoot, "layouts")),
-    exists(path.join(assetRoot, "theme-constants", "themes.ts")),
+    exists(path.join(assetRoot, "themes.json")),
   ]);
   return checks.every(Boolean);
 }
@@ -85,7 +76,12 @@ async function isPackagedAssetRoot(assetRoot: string): Promise<boolean> {
 async function findRepoRoot(start: string): Promise<string> {
   let current = path.resolve(start);
   while (true) {
-    const candidate = path.join(current, "frontend", "static");
+    const candidate = path.join(
+      current,
+      "packages",
+      "terminal-assets",
+      "assets",
+    );
     if (await exists(candidate)) return current;
     const parent = path.dirname(current);
     if (parent === current) {

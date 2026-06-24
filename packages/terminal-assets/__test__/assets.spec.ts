@@ -8,14 +8,11 @@ import {
   AssetValidationError,
   clearAssetPathCacheForTests,
   listLanguages,
-  listLayouts,
   listQuoteLanguages,
   listThemes,
   loadLanguage,
-  loadLayout,
   loadQuotes,
   loadTheme,
-  loadThemeCss,
   pickQuote,
   quoteLanguageFromLanguage,
   resolveAssetPaths,
@@ -30,33 +27,30 @@ describe("terminal assets", () => {
   it("resolves repo-local asset paths", async () => {
     const paths = await resolveAssetPaths();
 
-    expect(paths.languages).toContain("frontend/static/languages");
-    expect(paths.themeConstants).toContain(
-      "frontend/src/ts/constants/themes.ts",
+    expect(paths.languages).toContain(
+      "packages/terminal-assets/assets/languages",
+    );
+    expect(paths.themes).toContain(
+      "packages/terminal-assets/assets/themes.json",
     );
   });
 
   it("resolves packaged asset paths", async () => {
     const assetRoot = await mkdtemp(path.join(tmpdir(), "monkeytype-assets-"));
     await Promise.all(
-      ["languages", "quotes", "themes", "layouts", "theme-constants"].map(
+      ["languages", "quotes"].map(
         async (directory) =>
           await mkdir(path.join(assetRoot, directory), { recursive: true }),
       ),
     );
-    await writeFile(
-      path.join(assetRoot, "theme-constants", "themes.ts"),
-      "export const themes = {};",
-    );
+    await writeFile(path.join(assetRoot, "themes.json"), "{}");
     process.env.MONKEYTYPE_TUI_ASSETS_DIR = assetRoot;
 
     const paths = await resolveAssetPaths();
 
-    expect(paths.staticRoot).toBe(assetRoot);
+    expect(paths.assetRoot).toBe(assetRoot);
     expect(paths.languages).toBe(path.join(assetRoot, "languages"));
-    expect(paths.themeConstants).toBe(
-      path.join(assetRoot, "theme-constants", "themes.ts"),
-    );
+    expect(paths.themes).toBe(path.join(assetRoot, "themes.json"));
   });
 
   it("lists and loads language word lists", async () => {
@@ -68,10 +62,9 @@ describe("terminal assets", () => {
   });
 
   it("loads all local asset indexes", async () => {
-    const [languages, quoteLanguages, layouts, themes] = await Promise.all([
+    const [languages, quoteLanguages, themes] = await Promise.all([
       listLanguages(),
       listQuoteLanguages(),
-      listLayouts(),
       listThemes(),
     ]);
 
@@ -81,13 +74,11 @@ describe("terminal assets", () => {
     await Promise.all(
       quoteLanguages.map(async (language) => await loadQuotes(language)),
     );
-    await Promise.all(layouts.map(async (layout) => await loadLayout(layout)));
     await Promise.all(themes.map(async (theme) => await loadTheme(theme)));
 
     expect(languages.length).toBeGreaterThan(400);
     expect(quoteLanguages.length).toBeGreaterThan(80);
-    expect(layouts.length).toBeGreaterThan(200);
-    expect(themes.length).toBeGreaterThan(100);
+    expect(themes.length).toBe(187);
   });
 
   it("preserves optional language metadata and unusual filenames", async () => {
@@ -138,15 +129,14 @@ describe("terminal assets", () => {
     );
   });
 
-  it("parses theme constants and css override presence", async () => {
+  it("loads terminal theme colors", async () => {
     await expect(listThemes()).resolves.toContain("9009");
     const theme = await loadTheme("9009");
     const serika = await loadTheme("serika_dark");
     const slambook = await loadTheme("slambook");
+    const aurora = await loadTheme("aurora");
 
     expect(theme.bg).toBe("#eeebe2");
-    expect(theme.hasCss).toBe(true);
-    expect(theme.cssPath).toContain("9009.css");
     expect(serika).toMatchObject({
       bg: "#323437",
       main: "#e2b714",
@@ -154,27 +144,16 @@ describe("terminal assets", () => {
       text: "#d1d0c5",
     });
     expect(slambook.sub).toBe("#1c82adc4");
-    await expect(loadThemeCss("9009")).resolves.toContain("[data-nav-item]");
+    expect(aurora.text).toBe("#fff");
   });
 
-  it("lists and validates layouts", async () => {
-    const layouts = await listLayouts();
-    const qwerty = await loadLayout(
-      layouts.includes("qwerty") ? "qwerty" : (layouts[0] ?? ""),
+  it("throws clear validation errors for missing assets", async () => {
+    await expect(loadLanguage("not_a_language")).rejects.toBeInstanceOf(
+      AssetValidationError,
     );
-
-    expect(qwerty.type.length).toBeGreaterThan(0);
-    expect(Object.keys(qwerty.keys).length).toBeGreaterThan(0);
-
-    const swedish = await loadLayout("swedish_qwerty");
-    expect(swedish).toMatchObject({
-      type: "iso",
-      keymapShowTopRow: false,
-      matrixShowRightColumn: true,
-    });
-  });
-
-  it("throws a clear validation error for missing themes", async () => {
+    await expect(loadQuotes("not_a_quote_language")).rejects.toBeInstanceOf(
+      AssetValidationError,
+    );
     await expect(loadTheme("not_a_theme")).rejects.toBeInstanceOf(
       AssetValidationError,
     );

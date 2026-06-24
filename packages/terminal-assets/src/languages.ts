@@ -8,6 +8,7 @@ import {
   assertOptionalStringPairArray,
   assertString,
   assertStringArray,
+  AssetValidationError,
 } from "./validation.js";
 
 export type LanguageAsset = {
@@ -38,7 +39,16 @@ export async function loadLanguage(name: string): Promise<LanguageAsset> {
   if (languageCache.has(name)) return languageCache.get(name) as LanguageAsset;
   const paths = await resolveAssetPaths();
   const filePath = path.join(paths.languages, `${name}.json`);
-  const data = assertObject(JSON.parse(await readFile(filePath, "utf8")), name);
+  let raw: string;
+  try {
+    raw = await readFile(filePath, "utf8");
+  } catch (error) {
+    if (isNotFoundError(error)) {
+      throw new AssetValidationError(`Unknown language: ${name}`);
+    }
+    throw error;
+  }
+  const data = assertObject(JSON.parse(raw), name);
   const asset: LanguageAsset = {
     name: assertString(data["name"], `${name}.name`),
     words: assertStringArray(data["words"], `${name}.words`),
@@ -74,4 +84,13 @@ function copyOptionalBoolean(
 ): void {
   const parsed = assertOptionalBoolean(value, `${name}.${key}`);
   if (parsed !== undefined) asset[key] = parsed;
+}
+
+function isNotFoundError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "ENOENT"
+  );
 }
