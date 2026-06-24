@@ -1,40 +1,96 @@
-import { TypingEngine } from "@monkeytype/typing-core";
+import {
+  TypingEngine,
+  type TypingEngineOptions,
+  type TypingResult,
+} from "@monkeytype/typing-core";
 import { describe, expect, it } from "vitest";
-import { defaultTuiConfig } from "../config.js";
+import { defaultTuiConfig, type TuiConfig } from "../config.js";
 import {
   createAppState,
   dispatchTerminalEvent,
   tickAppState,
+  type TuiStatsSnapshot,
 } from "../state/app-state.js";
 import { stripAnsi } from "../spike/ansi.js";
 import { renderApp, renderSpike, renderWords } from "../spike/render.js";
 
 describe("TUI app state", () => {
-  it("routes completed tests to result and restarts from result", () => {
+  it("routes completed tests to result and restarts from result", async () => {
     const state = createAppState({
       words: ["abc"],
       config: { mode: "words", mode2: 1 },
     });
 
+    expect(state.screen).toBe("menu");
+    await dispatchTerminalEvent(state, { type: "submit", now: 0 });
+    expect(state.screen).toBe("test");
+
     expect(
-      dispatchTerminalEvent(state, { type: "insert", text: "abc", now: 1_000 }),
+      await dispatchTerminalEvent(state, {
+        type: "insert",
+        text: "abc",
+        now: 1_000,
+      }),
     ).toBe(false);
     expect(state.screen).toBe("result");
 
-    dispatchTerminalEvent(state, { type: "submit", now: 2_000 });
+    await dispatchTerminalEvent(state, { type: "submit", now: 2_000 });
 
     expect(state.screen).toBe("test");
     expect(state.engine.getState().status).toBe("idle");
   });
 
-  it("deletes words and quits from result screen", () => {
+  it("opens menu destinations and continues with different content", async () => {
+    const state = createAppState({
+      words: ["one", "two", "three"],
+      config: { mode: "words", mode2: 3 },
+    });
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "s", now: 0 });
+    expect(state.screen).toBe("stats");
+
+    await dispatchTerminalEvent(state, { type: "submit", now: 1_000 });
+    expect(state.screen).toBe("menu");
+
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "t",
+      now: 2_000,
+    });
+    expect(state.screen).toBe("test");
+
+    const firstTarget = state.engine.getState().target;
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: firstTarget,
+      now: 3_000,
+    });
+    expect(state.screen).toBe("result");
+
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "c",
+      now: 4_000,
+    });
+
+    expect(state.screen).toBe("test");
+    expect(state.engine.getState().status).toBe("idle");
+    expect(state.engine.getState().target).not.toBe(firstTarget);
+  });
+
+  it("deletes words and quits from result screen", async () => {
     const state = createAppState({
       words: ["hello", "world"],
       config: { mode: "words", mode2: 2 },
     });
 
-    dispatchTerminalEvent(state, { type: "insert", text: "hello wor", now: 0 });
-    dispatchTerminalEvent(state, {
+    await dispatchTerminalEvent(state, { type: "submit", now: 0 });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "hello wor",
+      now: 0,
+    });
+    await dispatchTerminalEvent(state, {
       type: "deleteBackward",
       granularity: "word",
       now: 1_000,
@@ -44,25 +100,30 @@ describe("TUI app state", () => {
     state.engine.finish(2_000);
     tickAppState(state, 2_000);
 
-    expect(dispatchTerminalEvent(state, { type: "quit", now: 3_000 })).toBe(
+    expect(await dispatchTerminalEvent(state, { type: "quit", now: 3_000 })).toBe(
       true,
     );
   });
 
-  it("ticks time mode to the result screen", () => {
+  it("ticks time mode to the result screen", async () => {
     const state = createAppState({
       words: ["one", "two"],
       config: { mode: "time", mode2: 1 },
     });
 
-    dispatchTerminalEvent(state, { type: "insert", text: "one", now: 1_000 });
+    await dispatchTerminalEvent(state, { type: "submit", now: 0 });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "one",
+      now: 1_000,
+    });
     tickAppState(state, 2_000);
 
     expect(state.screen).toBe("result");
     expect(state.engine.getState().result?.durationSeconds).toBe(1);
   });
 
-  it("opens settings and applies common toggles in-place", () => {
+  it("opens settings and applies common toggles in-place", async () => {
     const state = createAppState(
       {
         words: ["one", "two", "three"],
@@ -71,22 +132,30 @@ describe("TUI app state", () => {
       { ...defaultTuiConfig, words: 3 },
     );
 
-    dispatchTerminalEvent(state, { type: "openSettings", now: 0 });
+    await dispatchTerminalEvent(state, { type: "openSettings", now: 0 });
     expect(state.screen).toBe("settings");
 
-    dispatchTerminalEvent(state, { type: "insert", text: "p", now: 1_000 });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "p",
+      now: 1_000,
+    });
     expect(state.config.punctuation).toBe(true);
     expect(state.engine.getState().config.punctuation).toBe(true);
 
-    dispatchTerminalEvent(state, { type: "insert", text: "+", now: 2_000 });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "+",
+      now: 2_000,
+    });
     expect(state.config.words).toBe(8);
     expect(state.engine.getState().config.mode2).toBe(8);
 
-    dispatchTerminalEvent(state, { type: "quit", now: 3_000 });
-    expect(state.screen).toBe("test");
+    await dispatchTerminalEvent(state, { type: "quit", now: 3_000 });
+    expect(state.screen).toBe("menu");
   });
 
-  it("runs numbered command palette commands", () => {
+  it("runs numbered command palette commands", async () => {
     const state = createAppState(
       {
         words: ["one", "two", "three"],
@@ -95,14 +164,195 @@ describe("TUI app state", () => {
       { ...defaultTuiConfig, words: 3 },
     );
 
-    dispatchTerminalEvent(state, { type: "openCommandPalette", now: 0 });
-    dispatchTerminalEvent(state, { type: "insert", text: "3", now: 1_000 });
+    await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 0 });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "3",
+      now: 1_000,
+    });
 
-    expect(state.screen).toBe("test");
+    expect(state.screen).toBe("menu");
     expect(state.config.mode).toBe("words");
     expect(state.config.words).toBe(25);
     expect(state.engine.getState().config.mode2).toBe(25);
     expect(state.engine.getState().words).toHaveLength(25);
+  });
+
+  it("resolves fresh mode content from settings", async () => {
+    const resolvedConfigs: string[] = [];
+    const state = createAppState(
+      resolvedOptions("words", 0, 3),
+      { ...defaultTuiConfig, words: 3 },
+      {
+        resolveEngineOptions: async (config, context) => {
+          resolvedConfigs.push(`${config.mode}:${context.reason}`);
+          return resolvedOptions(config.mode, context.seed, config.words);
+        },
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "openSettings", now: 0 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "o", now: 1 });
+
+    expect(state.config.mode).toBe("quote");
+    expect(state.engine.getState().config.mode).toBe("quote");
+    expect(state.engine.getState().generated.source).toBe("quote");
+    expect(state.engine.getState().target).toBe("quote-1");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "t", now: 2 });
+
+    expect(state.config.mode).toBe("time");
+    expect(state.engine.getState().config.mode).toBe("time");
+    expect(state.engine.getState().target).toContain("time-2");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "w", now: 3 });
+
+    expect(state.config.mode).toBe("words");
+    expect(state.engine.getState().config.mode).toBe("words");
+    expect(state.engine.getState().target).toContain("words-3");
+    expect(resolvedConfigs).toEqual([
+      "quote:config",
+      "time:config",
+      "words:config",
+    ]);
+  });
+
+  it("resolves fresh mode content from command palette", async () => {
+    const state = createAppState(
+      resolvedOptions("words", 0, 3),
+      { ...defaultTuiConfig, words: 3 },
+      {
+        resolveEngineOptions: async (config, context) =>
+          resolvedOptions(config.mode, context.seed, config.words),
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 0 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "4", now: 1 });
+
+    expect(state.screen).toBe("menu");
+    expect(state.config.mode).toBe("time");
+    expect(state.engine.getState().config.mode).toBe("time");
+    expect(state.engine.getState().target).toContain("time-1");
+
+    await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 2 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "3", now: 3 });
+
+    expect(state.screen).toBe("menu");
+    expect(state.config.mode).toBe("words");
+    expect(state.engine.getState().config.mode).toBe("words");
+    expect(state.engine.getState().target).toContain("words-2");
+  });
+
+  it("continues quote tests through the resolver instead of reusing words", async () => {
+    const state = createAppState(
+      resolvedOptions("quote", 0, 3),
+      { ...defaultTuiConfig, mode: "quote", words: 3 },
+      {
+        resolveEngineOptions: async (config, context) =>
+          resolvedOptions(config.mode, context.seed, config.words),
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "submit", now: 0 });
+    const firstTarget = state.engine.getState().target;
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: firstTarget,
+      now: 1_000,
+    });
+
+    expect(state.screen).toBe("result");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "c", now: 2_000 });
+
+    expect(state.screen).toBe("test");
+    expect(state.engine.getState().config.mode).toBe("quote");
+    expect(state.engine.getState().generated.source).toBe("quote");
+    expect(state.engine.getState().target).toBe("quote-1");
+    expect(state.engine.getState().target).not.toBe(firstTarget);
+  });
+
+  it("quits immediately from non-typing screens but keeps q printable in tests", async () => {
+    const state = createAppState({
+      words: ["quick"],
+      config: { mode: "words", mode2: 1 },
+    });
+
+    expect(
+      await dispatchTerminalEvent(state, { type: "insert", text: "q", now: 0 }),
+    ).toBe(true);
+
+    await dispatchTerminalEvent(state, { type: "submit", now: 1 });
+    expect(
+      await dispatchTerminalEvent(state, { type: "insert", text: "q", now: 2 }),
+    ).toBe(false);
+    expect(state.engine.getState().input).toBe("q");
+
+    state.screen = "settings";
+    expect(
+      await dispatchTerminalEvent(state, { type: "insert", text: "q", now: 3 }),
+    ).toBe(true);
+    state.screen = "help";
+    expect(
+      await dispatchTerminalEvent(state, { type: "insert", text: "q", now: 4 }),
+    ).toBe(true);
+    state.screen = "commandPalette";
+    expect(
+      await dispatchTerminalEvent(state, { type: "insert", text: "q", now: 5 }),
+    ).toBe(true);
+    state.screen = "stats";
+    expect(
+      await dispatchTerminalEvent(state, { type: "insert", text: "q", now: 6 }),
+    ).toBe(true);
+
+    const resultState = createAppState({
+      words: ["done"],
+      config: { mode: "words", mode2: 1 },
+    });
+    await dispatchTerminalEvent(resultState, { type: "submit", now: 7 });
+    await dispatchTerminalEvent(resultState, {
+      type: "insert",
+      text: "done",
+      now: 8,
+    });
+    expect(resultState.screen).toBe("result");
+    expect(
+      await dispatchTerminalEvent(resultState, {
+        type: "insert",
+        text: "q",
+        now: 9,
+      }),
+    ).toBe(true);
+  });
+
+  it("refreshes and renders persistent cumulative stats", async () => {
+    let loads = 0;
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      {
+        loadStats: () => {
+          loads += 1;
+          return statsSnapshot(loads);
+        },
+      },
+    );
+
+    expect(state.stats?.local.totalTests).toBe(1);
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "s", now: 0 });
+    const rendered = stripAnsi(renderApp(state, { columns: 80, color: false }));
+
+    expect(loads).toBe(2);
+    expect(rendered).toContain("all time");
+    expect(rendered).toContain("tests 2");
+    expect(rendered).toContain("70.00 wpm");
+    expect(rendered).toContain("weak(2)");
+    expect(rendered).toContain("/tmp/monkeytype-tui.sqlite");
   });
 });
 
@@ -202,7 +452,7 @@ describe("TUI time rendering", () => {
     }
   });
 
-  it("renders settings, help and command palette screens", () => {
+  it("renders settings, help and command palette screens", async () => {
     const state = createAppState(
       {
         words: ["one"],
@@ -211,19 +461,141 @@ describe("TUI time rendering", () => {
       defaultTuiConfig,
     );
 
-    dispatchTerminalEvent(state, { type: "openSettings", now: 0 });
-    expect(
-      stripAnsi(renderApp(state, { columns: 80, color: false })),
-    ).toContain("Settings");
+    expect(stripAnsi(renderApp(state, { columns: 80, color: false }))).toContain(
+      "Main Menu",
+    );
 
-    dispatchTerminalEvent(state, { type: "openHelp", now: 1_000 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "s", now: 0 });
+    expect(stripAnsi(renderApp(state, { columns: 80, color: false }))).toContain(
+      "Stats",
+    );
+    await dispatchTerminalEvent(state, { type: "submit", now: 500 });
+
+    await dispatchTerminalEvent(state, { type: "openSettings", now: 0 });
+    const settings = stripAnsi(renderApp(state, { columns: 80, color: false }));
+    expect(settings).toContain("Settings");
+    expect(settings).toContain("w/t/o mode");
+
+    await dispatchTerminalEvent(state, { type: "openHelp", now: 1_000 });
     expect(
       stripAnsi(renderApp(state, { columns: 80, color: false })),
     ).toContain("terminal notes");
 
-    dispatchTerminalEvent(state, { type: "openCommandPalette", now: 2_000 });
+    await dispatchTerminalEvent(state, {
+      type: "openCommandPalette",
+      now: 2_000,
+    });
     expect(
       stripAnsi(renderApp(state, { columns: 80, color: false })),
     ).toContain("Command Palette");
   });
 });
+
+function resolvedOptions(
+  mode: TuiConfig["mode"],
+  seed: number,
+  words: number,
+): TypingEngineOptions {
+  if (mode === "quote") {
+    return {
+      generated: {
+        source: "quote",
+        quoteId: seed,
+        words: [`quote-${seed}`],
+        targetText: `quote-${seed}`,
+      },
+      config: { mode: "quote", mode2: seed, language: "english" },
+    };
+  }
+  if (mode === "time") {
+    return {
+      words: [`time-${seed}`, "alpha", "beta", "gamma"],
+      config: { mode: "time", mode2: 30, language: "english" },
+    };
+  }
+  return {
+    words: [`words-${seed}`, "alpha", "beta"].slice(0, words),
+    config: { mode: "words", mode2: words, language: "english" },
+  };
+}
+
+function statsSnapshot(totalTests: number): TuiStatsSnapshot {
+  return {
+    local: {
+      totalTests,
+      totalSeconds: 90,
+      totalXp: 120,
+      activeDays: 2,
+      currentStreak: 1,
+      bestStreak: 2,
+      lastActivityDay: "2026-06-23",
+    },
+    recentResults: [
+      {
+        id: "recent-1",
+        createdAt: "2026-06-23T00:00:00.000Z",
+        result: result(),
+        isPb: true,
+        terminal: null,
+        terminalColumns: null,
+        terminalRows: null,
+        tags: [],
+        xp: 40,
+      },
+    ],
+    personalBests: [
+      {
+        pbKey: "words:50:english:no-p:no-n:normal:sighted:strict:off:no-funbox",
+        resultId: "recent-1",
+        wpm: 70,
+        accuracy: 98,
+        createdAt: "2026-06-23T00:00:00.000Z",
+      },
+    ],
+    activityDays: [
+      {
+        day: "2026-06-23",
+        testCount: 2,
+        seconds: 90,
+        xp: 120,
+      },
+    ],
+    weakWords: [{ word: "weak", misses: 2 }],
+    storagePath: "/tmp/monkeytype-tui.sqlite",
+  };
+}
+
+function result(): TypingResult {
+  return {
+    wpm: 70,
+    rawWpm: 72,
+    accuracy: 98,
+    consistency: 90,
+    keyConsistency: null,
+    durationSeconds: 30,
+    charStats: {
+      correct: 200,
+      incorrect: 2,
+      extra: 1,
+      missed: 0,
+    },
+    charTotal: 203,
+    chartData: {
+      wpm: [70],
+      raw: [72],
+      errors: [2],
+    },
+    mode: "words",
+    mode2: 50,
+    language: "english",
+    punctuation: false,
+    numbers: false,
+    difficulty: "normal",
+    blindMode: false,
+    lazyMode: false,
+    funboxes: [],
+    stopOnError: "off",
+    bailedOut: false,
+    invalidReason: null,
+  };
+}

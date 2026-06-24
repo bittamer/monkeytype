@@ -310,18 +310,19 @@ export function applyCliOverrides(
 
 export async function resolveEngineOptions(
   config: TuiConfig,
-  context: { resultStore?: ResultStore } = {},
+  context: { resultStore?: ResultStore; seed?: number } = {},
 ): Promise<TypingEngineOptions> {
   const coreConfig = coreConfigFromTui(config);
   const funboxes = normalizeTerminalFunboxes(config.funboxes);
+  const seed = context.seed ?? randomSeed();
   if (config.mode === "quote") {
     const language = quoteLanguageFromLanguage(config.language);
     const quote =
       config.quoteId !== null
         ? await quoteById(language, config.quoteId)
         : config.favoriteQuotesOnly
-          ? await favoriteQuote(language, config, context.resultStore)
-          : await pickQuoteOrThrow(language, config.quoteLength);
+          ? await favoriteQuote(language, config, context.resultStore, seed)
+          : await pickQuoteOrThrow(language, config.quoteLength, seed);
     const generated = applyTerminalFunboxes({
       words: wordsFromText(quote.text),
       targetText: quote.text,
@@ -384,7 +385,7 @@ export async function resolveEngineOptions(
   const count =
     config.mode === "time" ? timeWordCount(config.time) : config.words;
   const generated = applyTerminalFunboxes({
-    words: repeatWords(language.words, count),
+    words: repeatWords(language.words, count, seed),
     funboxes,
   });
   return {
@@ -432,12 +433,53 @@ function timeWordCount(seconds: number): number {
   return Math.max(200, seconds * 12);
 }
 
-function repeatWords(words: string[], count: number): string[] {
+function repeatWords(words: string[], count: number, seed: number): string[] {
+  if (seed === 0) return repeatWordsInOrder(words, count);
+  const source = words.length > 0 ? words : [defaultTuiConfig.language];
+  const random = seededRandom(seed);
   const output: string[] = [];
-  for (let index = 0; index < count; index++) {
-    output.push(words[index % words.length] ?? defaultTuiConfig.language);
+  while (output.length < count) {
+    for (const word of shuffled(source, random)) {
+      output.push(word);
+      if (output.length >= count) break;
+    }
   }
   return output;
+}
+
+function repeatWordsInOrder(words: string[], count: number): string[] {
+  const source = words.length > 0 ? words : [defaultTuiConfig.language];
+  const output: string[] = [];
+  for (let index = 0; index < count; index++) {
+    output.push(source[index % source.length] ?? defaultTuiConfig.language);
+  }
+  return output;
+}
+
+function shuffled(words: readonly string[], random: () => number): string[] {
+  const output = [...words];
+  for (let index = output.length - 1; index > 0; index--) {
+    const swapIndex = Math.floor(random() * (index + 1));
+    const current = output[index] as string;
+    output[index] = output[swapIndex] as string;
+    output[swapIndex] = current;
+  }
+  return output;
+}
+
+function seededRandom(seed: number): () => number {
+  let value = seed >>> 0;
+  return () => {
+    value += 0x6d2b79f5;
+    let next = value;
+    next = Math.imul(next ^ (next >>> 15), next | 1);
+    next ^= next + Math.imul(next ^ (next >>> 7), next | 61);
+    return ((next ^ (next >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function randomSeed(): number {
+  return Math.floor(Math.random() * 0x7fffffff) + 1;
 }
 
 function readMode(value: string | undefined): TuiMode {
@@ -504,6 +546,7 @@ async function favoriteQuote(
   language: string,
   config: TuiConfig,
   store: ResultStore | undefined,
+  seed: number,
 ): Promise<QuoteAsset> {
   if (store === undefined) {
     throw new CliArgumentError("Favorite quote selection needs local storage");
@@ -515,30 +558,31 @@ async function favoriteQuote(
   const quotes = await loadQuotesOrThrow(language);
   const group = quotes.groups[config.quoteLength] ?? quotes.groups[0];
   const ids = new Set(favorites.map((favorite) => favorite.quoteId));
-  const quote = quotes.quotes.find(
+  const candidates = quotes.quotes.filter(
     (candidate) =>
       ids.has(candidate.id) &&
       group !== undefined &&
       candidate.length >= group[0] &&
       candidate.length <= group[1],
   );
-  if (quote === undefined) {
+  if (candidates.length === 0) {
     throw new CliArgumentError(
       `No favorite quotes for ${language} length ${config.quoteLength}`,
     );
   }
-  return quote;
+  return candidates[Math.abs(seed) % candidates.length] as QuoteAsset;
 }
 
 async function pickQuoteOrThrow(
   language: string,
   lengthGroup: number,
+  seed: number,
 ): Promise<QuoteAsset> {
   try {
     return await pickQuote({
       language,
       lengthGroup,
-      seed: 0,
+      seed,
     });
   } catch (error) {
     throw assetLoadError(`Unknown quote language: ${language}`, error);

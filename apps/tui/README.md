@@ -31,8 +31,10 @@ monkeytype-tui --show-config
 monkeytype-tui --export-config config.json
 ```
 
-Inside the interactive TUI, `F1` opens help, `F2` opens settings, and `Ctrl-K`
-opens the command palette.
+The interactive TUI opens to a main menu. Press `enter` or `t` to start a
+typing test, `s` for stats, `F1` for help, `F2` for settings, and `Ctrl-K` for
+the command palette. From a result, `c` continues with new content and
+`enter`/`tab` redoes the same content.
 
 ## Scope
 

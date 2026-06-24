@@ -1,8 +1,10 @@
 import type { EngineSnapshot } from "@monkeytype/typing-core";
 import { renderCommandPaletteScreen } from "../screens/command-palette.js";
 import { renderHelpScreen } from "../screens/help.js";
+import { renderMenuScreen } from "../screens/menu.js";
 import { renderResultScreen } from "../screens/result.js";
 import { renderSettingsScreen } from "../screens/settings.js";
+import { renderStatsScreen } from "../screens/stats.js";
 import {
   renderTestScreen,
   renderWords,
@@ -23,7 +25,17 @@ export function renderSpike(
 }
 
 export function renderApp(state: TuiAppState, options: RenderOptions): string {
+  const snapshot = state.engine.getState();
   switch (state.screen) {
+    case "menu":
+      return renderMenuScreen(state.config, options);
+    case "stats":
+      return renderStatsScreen(
+        state.stats,
+        state.lastResult ?? snapshot.result,
+        state.config,
+        options,
+      );
     case "settings":
       return renderSettingsScreen(state.config, options);
     case "help":
@@ -32,9 +44,9 @@ export function renderApp(state: TuiAppState, options: RenderOptions): string {
       return renderCommandPaletteScreen(state.config, options);
     case "result":
     case "test":
-      return renderSpike(state.engine.getState(), options);
+      return renderSpike(snapshot, options);
     default:
-      return renderSpike(state.engine.getState(), options);
+      return renderSpike(snapshot, options);
   }
 }
 

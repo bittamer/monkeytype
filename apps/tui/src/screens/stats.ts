@@ -1,0 +1,133 @@
+import type { TypingResult } from "@monkeytype/typing-core";
+import type { TuiConfig } from "../config.js";
+import { ansi, background, colorize } from "../spike/ansi.js";
+import type { TuiStatsSnapshot } from "../state/app-state.js";
+import type { RenderOptions } from "./test.js";
+
+export function renderStatsScreen(
+  stats: TuiStatsSnapshot | null,
+  result: TypingResult | null,
+  config: TuiConfig,
+  options: RenderOptions,
+): string {
+  const lines = [colorize("Monkeytype TUI", "main", options), "Stats", ""];
+
+  if (stats === null) {
+    lines.push(
+      "Persistent stats unavailable.",
+      "",
+      `current  ${config.mode} ${currentLimit(config)}  ${config.language}`,
+    );
+  } else {
+    lines.push(
+      "all time",
+      `  tests ${stats.local.totalTests}  time ${formatDuration(stats.local.totalSeconds)}  xp ${stats.local.totalXp}`,
+      `  active days ${stats.local.activeDays}  streak ${stats.local.currentStreak}  best ${stats.local.bestStreak}`,
+      `  last active ${stats.local.lastActivityDay ?? "none"}`,
+      storageLine(stats.storagePath, options),
+      "",
+      "personal bests",
+      ...listOrNone(stats.personalBests.slice(0, 3), (best) =>
+        `  ${compactPbKey(best.pbKey)}  ${best.wpm.toFixed(2)} wpm  ${best.accuracy.toFixed(2)}%`,
+      ),
+      "",
+      "recent results",
+      ...listOrNone(stats.recentResults.slice(0, 4), (saved) => {
+        const test = saved.result;
+        return `  ${dateOnly(saved.createdAt)}  ${test.mode} ${test.mode2}  ${test.wpm.toFixed(2)} wpm  ${test.accuracy.toFixed(2)}%${saved.isPb ? " PB" : ""}`;
+      }),
+      "",
+      "activity",
+      ...listOrNone(stats.activityDays.slice(0, 3), (day) =>
+        `  ${day.day}  ${day.testCount} tests  ${formatDuration(day.seconds)}  ${day.xp} xp`,
+      ),
+      "",
+      "weak words",
+      `  ${weakWords(stats.weakWords)}`,
+    );
+  }
+
+  if (result !== null) {
+    lines.push(
+      "",
+      "last result",
+      `  wpm ${result.wpm.toFixed(2)}  raw ${result.rawWpm.toFixed(2)}  acc ${result.accuracy.toFixed(2)}%`,
+      `  consistency ${result.consistency.toFixed(2)}%  duration ${result.durationSeconds.toFixed(2)}s`,
+      `  chars ${result.charStats.correct}/${result.charStats.incorrect}/${result.charStats.extra}/${result.charStats.missed}`,
+      `  mode ${result.mode} ${result.mode2}  ${result.language}`,
+    );
+  }
+
+  lines.push("", "c continue  t test  m menu  enter/esc back  q quit");
+
+  return `${ansi.clear}${background(options)}${lines.join("\n")}${ansi.reset}`;
+}
+
+function currentLimit(config: TuiConfig): string {
+  if (config.mode === "time") return `${config.time}s`;
+  if (config.mode === "words") return String(config.words);
+  if (config.mode === "quote") return `quote ${quoteLengthName(config.quoteLength)}`;
+  return config.mode;
+}
+
+function formatDuration(seconds: number): string {
+  const totalSeconds = Math.max(0, Math.round(seconds));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const remainingSeconds = totalSeconds % 60;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  if (minutes > 0) return `${minutes}m ${remainingSeconds}s`;
+  return `${remainingSeconds}s`;
+}
+
+function listOrNone<T>(
+  values: T[],
+  render: (value: T) => string,
+): string[] {
+  if (values.length === 0) return ["  none yet"];
+  return values.map(render);
+}
+
+function compactPbKey(pbKey: string): string {
+  const [mode, mode2, language] = pbKey.split(":");
+  return [mode, mode2, language].filter(Boolean).join(" ");
+}
+
+function dateOnly(value: string): string {
+  return value.slice(0, 10);
+}
+
+function weakWords(words: TuiStatsSnapshot["weakWords"]): string {
+  if (words.length === 0) return "none yet";
+  return words
+    .slice(0, 5)
+    .map((word) => `${word.word}(${word.misses})`)
+    .join(" ");
+}
+
+function storageLine(path: string | null, options: RenderOptions): string {
+  if (path === null) return "  storage unavailable";
+  return `  storage ${truncateMiddle(path, Math.max(20, (options.columns ?? 80) - 12))}`;
+}
+
+function truncateMiddle(value: string, maxLength: number): string {
+  if (value.length <= maxLength) return value;
+  const head = Math.max(1, Math.floor((maxLength - 3) / 2));
+  const tail = Math.max(1, maxLength - 3 - head);
+  return `${value.slice(0, head)}...${value.slice(value.length - tail)}`;
+}
+
+function quoteLengthName(value: TuiConfig["quoteLength"]): string {
+  switch (value) {
+    case 0:
+      return "short";
+    case 1:
+      return "medium";
+    case 2:
+      return "long";
+    case 3:
+      return "thicc";
+    default:
+      return "unknown";
+  }
+}

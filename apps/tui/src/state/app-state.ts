@@ -2,8 +2,16 @@ import {
   TypingEngine,
   type CoreConfigInput,
   type EngineSnapshot,
+  type TypingResult,
   type TypingEngineOptions,
 } from "@monkeytype/typing-core";
+import type {
+  ActivityDay,
+  LocalStats,
+  PersonalBest,
+  SavedResult,
+  WeakWord,
+} from "@monkeytype/local-user-data";
 import {
   cloneTuiConfig,
   defaultTuiConfig,
@@ -13,8 +21,10 @@ import {
 import type { TerminalInputEvent } from "../spike/input.js";
 
 export type TuiScreen =
+  | "menu"
   | "test"
   | "result"
+  | "stats"
   | "settings"
   | "help"
   | "commandPalette";
@@ -25,30 +35,68 @@ export type TuiAppState = {
   config: TuiConfig;
   screen: TuiScreen;
   previousScreen: TuiScreen;
+  lastResult: TypingResult | null;
+  stats: TuiStatsSnapshot | null;
+  contentSeed: number;
+  resolveEngineOptions?: TuiEngineOptionsResolver;
+  loadStats?: TuiStatsLoader;
 };
+
+export type TuiEngineOptionsReason = "continue" | "config";
+
+export type TuiStatsSnapshot = {
+  local: LocalStats;
+  recentResults: SavedResult[];
+  personalBests: PersonalBest[];
+  activityDays: ActivityDay[];
+  weakWords: WeakWord[];
+  storagePath: string | null;
+};
+
+export type TuiStatsLoader = () => TuiStatsSnapshot | null;
+
+export type TuiEngineOptionsResolver = (
+  config: TuiConfig,
+  context: { seed: number; reason: TuiEngineOptionsReason },
+) => Promise<TypingEngineOptions>;
 
 export function createAppState(
   engineOptions: TypingEngineOptions,
   config: TuiConfig = defaultTuiConfig,
+  options: {
+    resolveEngineOptions?: TuiEngineOptionsResolver;
+    loadStats?: TuiStatsLoader;
+  } = {},
 ): TuiAppState {
   return {
     engine: new TypingEngine(engineOptions),
     engineOptions,
     config: cloneTuiConfig(config),
-    screen: "test",
-    previousScreen: "test",
+    screen: "menu",
+    previousScreen: "menu",
+    lastResult: null,
+    stats: options.loadStats?.() ?? null,
+    contentSeed: 0,
+    resolveEngineOptions: options.resolveEngineOptions,
+    loadStats: options.loadStats,
   };
 }
 
-export function dispatchTerminalEvent(
+export async function dispatchTerminalEvent(
   state: TuiAppState,
   event: TerminalInputEvent,
-): boolean {
+): Promise<boolean> {
+  if (state.screen === "menu") {
+    return await dispatchMenuEvent(state, event);
+  }
   if (state.screen === "result") {
-    return dispatchResultEvent(state, event);
+    return await dispatchResultEvent(state, event);
+  }
+  if (state.screen === "stats") {
+    return await dispatchStatsEvent(state, event);
   }
   if (state.screen === "settings") {
-    return dispatchSettingsEvent(state, event);
+    return await dispatchSettingsEvent(state, event);
   }
   if (state.screen === "help") {
     return dispatchHelpEvent(state, event);
@@ -102,21 +150,49 @@ export function tickAppState(state: TuiAppState, now: number): void {
 
 export function restartAppState(state: TuiAppState, now: number): void {
   const snapshot = state.engine.getState();
+  if (snapshot.result !== null) state.lastResult = snapshot.result;
   const config = coreConfigFromTui(state.config, snapshot.config);
   state.engineOptions = restartOptionsFromSnapshot(snapshot, config);
   state.engine.restart(state.engineOptions, now);
   state.screen = "test";
+  state.previousScreen = "test";
 }
 
-function dispatchResultEvent(
+export function refreshAppStats(state: TuiAppState): void {
+  if (state.loadStats === undefined) return;
+  state.stats = state.loadStats();
+}
+
+export async function continueAppState(
+  state: TuiAppState,
+  now: number,
+): Promise<void> {
+  const snapshot = state.engine.getState();
+  if (snapshot.result !== null) state.lastResult = snapshot.result;
+  const config = coreConfigFromTui(state.config, snapshot.config);
+  state.contentSeed += 1;
+  state.engineOptions =
+    state.resolveEngineOptions === undefined
+      ? continueOptionsFromSnapshot(snapshot, config, state.contentSeed)
+      : await state.resolveEngineOptions(cloneTuiConfig(state.config), {
+          seed: state.contentSeed,
+          reason: "continue",
+        });
+  state.engine.restart(state.engineOptions, now);
+  state.screen = "test";
+  state.previousScreen = "test";
+}
+
+async function dispatchMenuEvent(
   state: TuiAppState,
   event: TerminalInputEvent,
-): boolean {
+): Promise<boolean> {
   switch (event.type) {
-    case "restart":
     case "submit":
-      restartAppState(state, event.now);
+      await startTest(state, event.now);
       return false;
+    case "insert":
+      return await applyMenuKey(state, event.text, event.now);
     case "openHelp":
       openOverlay(state, "help");
       return false;
@@ -133,14 +209,48 @@ function dispatchResultEvent(
   }
 }
 
-function dispatchHelpEvent(
+async function dispatchResultEvent(
   state: TuiAppState,
   event: TerminalInputEvent,
-): boolean {
+): Promise<boolean> {
   switch (event.type) {
-    case "quit":
+    case "restart":
     case "submit":
-      closeOverlay(state);
+      restartAppState(state, event.now);
+      return false;
+    case "insert":
+      return await applyResultKey(state, event.text, event.now);
+    case "openHelp":
+      openOverlay(state, "help");
+      return false;
+    case "openSettings":
+      openOverlay(state, "settings");
+      return false;
+    case "openCommandPalette":
+      openOverlay(state, "commandPalette");
+      return false;
+    case "quit":
+      return true;
+    default:
+      return false;
+  }
+}
+
+async function dispatchStatsEvent(
+  state: TuiAppState,
+  event: TerminalInputEvent,
+): Promise<boolean> {
+  switch (event.type) {
+    case "submit":
+    case "quit":
+      state.screen = "menu";
+      state.previousScreen = "menu";
+      return false;
+    case "insert":
+      if (event.text.toLowerCase() === "q") return true;
+      return await applyStatsKey(state, event.text, event.now);
+    case "openHelp":
+      openOverlay(state, "help");
       return false;
     case "openSettings":
       openOverlay(state, "settings");
@@ -153,10 +263,32 @@ function dispatchHelpEvent(
   }
 }
 
-function dispatchSettingsEvent(
+function dispatchHelpEvent(
   state: TuiAppState,
   event: TerminalInputEvent,
 ): boolean {
+  switch (event.type) {
+    case "quit":
+    case "submit":
+      closeOverlay(state);
+      return false;
+    case "insert":
+      return event.text.toLowerCase() === "q";
+    case "openSettings":
+      openOverlay(state, "settings");
+      return false;
+    case "openCommandPalette":
+      openOverlay(state, "commandPalette");
+      return false;
+    default:
+      return false;
+  }
+}
+
+async function dispatchSettingsEvent(
+  state: TuiAppState,
+  event: TerminalInputEvent,
+): Promise<boolean> {
   if (event.type === "quit" || event.type === "submit") {
     closeOverlay(state);
     return false;
@@ -170,15 +302,16 @@ function dispatchSettingsEvent(
     return false;
   }
   if (event.type !== "insert") return false;
+  if (event.text.toLowerCase() === "q") return true;
 
-  applySettingsKey(state, event.text, event.now);
+  await applySettingsKey(state, event.text, event.now);
   return false;
 }
 
-function dispatchCommandPaletteEvent(
+async function dispatchCommandPaletteEvent(
   state: TuiAppState,
   event: TerminalInputEvent,
-): boolean {
+): Promise<boolean> {
   if (event.type === "quit" || event.type === "submit") {
     closeOverlay(state);
     return false;
@@ -188,18 +321,16 @@ function dispatchCommandPaletteEvent(
     return false;
   }
   if (event.type !== "insert") return false;
+  if (event.text.toLowerCase() === "q") return true;
 
-  applyPaletteCommand(state, event.text, event.now);
+  await applyPaletteCommand(state, event.text, event.now);
   return false;
 }
 
 function syncScreen(state: TuiAppState): void {
-  if (
-    state.screen !== "settings" &&
-    state.screen !== "help" &&
-    state.screen !== "commandPalette" &&
-    state.engine.getState().status === "complete"
-  ) {
+  const snapshot = state.engine.getState();
+  if (snapshot.result !== null) state.lastResult = snapshot.result;
+  if (state.screen === "test" && snapshot.status === "complete") {
     state.screen = "result";
   }
 }
@@ -213,32 +344,125 @@ function openOverlay(state: TuiAppState, screen: TuiScreen): void {
 }
 
 function closeOverlay(state: TuiAppState): void {
-  state.screen =
-    state.previousScreen === "settings" ||
-    state.previousScreen === "help" ||
-    state.previousScreen === "commandPalette"
-      ? "test"
-      : state.previousScreen;
+  state.screen = isOverlay(state.previousScreen) ? "menu" : state.previousScreen;
 }
 
-function applySettingsKey(state: TuiAppState, text: string, now: number): void {
+function openStats(state: TuiAppState, previousScreen: TuiScreen): void {
+  refreshAppStats(state);
+  state.screen = "stats";
+  state.previousScreen = previousScreen;
+}
+
+async function startTest(state: TuiAppState, now: number): Promise<void> {
+  if (state.engine.getState().status === "complete") {
+    await continueAppState(state, now);
+    return;
+  }
+  state.screen = "test";
+  state.previousScreen = "test";
+}
+
+async function applyMenuKey(
+  state: TuiAppState,
+  text: string,
+  now: number,
+): Promise<boolean> {
+  switch (text.toLowerCase()) {
+    case "1":
+    case "t":
+      await startTest(state, now);
+      return false;
+    case "2":
+    case "s":
+      openStats(state, "menu");
+      return false;
+    case "3":
+    case "g":
+      openOverlay(state, "settings");
+      return false;
+    case "4":
+    case "h":
+      openOverlay(state, "help");
+      return false;
+    case "5":
+    case "k":
+      openOverlay(state, "commandPalette");
+      return false;
+    case "q":
+      return true;
+    default:
+      return false;
+  }
+}
+
+async function applyResultKey(
+  state: TuiAppState,
+  text: string,
+  now: number,
+): Promise<boolean> {
+  switch (text.toLowerCase()) {
+    case "c":
+      await continueAppState(state, now);
+      return false;
+    case "s":
+      openStats(state, "result");
+      return false;
+    case "m":
+      state.screen = "menu";
+      state.previousScreen = "menu";
+      return false;
+    case "q":
+      return true;
+    default:
+      return false;
+  }
+}
+
+async function applyStatsKey(
+  state: TuiAppState,
+  text: string,
+  now: number,
+): Promise<boolean> {
+  switch (text.toLowerCase()) {
+    case "t":
+      await startTest(state, now);
+      return false;
+    case "c":
+      await continueAppState(state, now);
+      return false;
+    case "m":
+      state.screen = "menu";
+      state.previousScreen = "menu";
+      return false;
+    case "q":
+      return true;
+    default:
+      return false;
+  }
+}
+
+async function applySettingsKey(
+  state: TuiAppState,
+  text: string,
+  now: number,
+): Promise<void> {
   switch (text.toLowerCase()) {
     case "w":
-      setMode(state, "words", now);
+      await setMode(state, "words", now);
       break;
     case "t":
-      setMode(state, "time", now);
+      await setMode(state, "time", now);
       break;
-    case "q":
-      setMode(state, "quote", now);
+    case "o":
+      await setMode(state, "quote", now);
       break;
     case "p":
       state.config.punctuation = !state.config.punctuation;
-      restartWithConfig(state, now);
+      await restartWithConfig(state, now);
       break;
     case "n":
       state.config.numbers = !state.config.numbers;
-      restartWithConfig(state, now);
+      await restartWithConfig(state, now);
       break;
     case "d":
       state.config.difficulty = nextValue(state.config.difficulty, [
@@ -246,7 +470,7 @@ function applySettingsKey(state: TuiAppState, text: string, now: number): void {
         "expert",
         "master",
       ]);
-      restartWithConfig(state, now);
+      await restartWithConfig(state, now);
       break;
     case "s":
       state.config.stopOnError = nextValue(state.config.stopOnError, [
@@ -254,7 +478,7 @@ function applySettingsKey(state: TuiAppState, text: string, now: number): void {
         "word",
         "letter",
       ]);
-      restartWithConfig(state, now);
+      await restartWithConfig(state, now);
       break;
     case "r":
       state.config.resultSaving = !state.config.resultSaving;
@@ -263,47 +487,46 @@ function applySettingsKey(state: TuiAppState, text: string, now: number): void {
       state.config.compactMode = !state.config.compactMode;
       break;
     case "+":
-      adjustLimit(state, 1, now);
+      await adjustLimit(state, 1, now);
       break;
     case "-":
-      adjustLimit(state, -1, now);
+      await adjustLimit(state, -1, now);
       break;
     default:
       break;
   }
 }
 
-function applyPaletteCommand(
+async function applyPaletteCommand(
   state: TuiAppState,
   text: string,
   now: number,
-): void {
+): Promise<void> {
   switch (text) {
     case "1":
       state.config.punctuation = !state.config.punctuation;
-      restartWithConfig(state, now);
+      await restartWithConfig(state, now);
       closeOverlay(state);
       break;
     case "2":
       state.config.numbers = !state.config.numbers;
-      restartWithConfig(state, now);
+      await restartWithConfig(state, now);
       closeOverlay(state);
       break;
     case "3":
       state.config.mode = "words";
       state.config.words = 25;
-      restartWithConfig(state, now);
+      await restartWithConfig(state, now);
       closeOverlay(state);
       break;
     case "4":
       state.config.mode = "time";
       state.config.time = 30;
-      restartWithConfig(state, now);
+      await restartWithConfig(state, now);
       closeOverlay(state);
       break;
     case "5":
       restartAppState(state, now);
-      closeOverlay(state);
       break;
     case "6":
       openOverlay(state, "settings");
@@ -311,29 +534,59 @@ function applyPaletteCommand(
     case "7":
       openOverlay(state, "help");
       break;
+    case "8":
+      state.screen = "menu";
+      state.previousScreen = "menu";
+      break;
+    case "9":
+      openStats(state, "menu");
+      break;
     default:
       break;
   }
 }
 
-function setMode(state: TuiAppState, mode: TuiMode, now: number): void {
+async function setMode(
+  state: TuiAppState,
+  mode: TuiMode,
+  now: number,
+): Promise<void> {
   state.config.mode = mode;
-  restartWithConfig(state, now);
+  await restartWithConfig(state, now);
 }
 
-function adjustLimit(state: TuiAppState, delta: number, now: number): void {
+async function adjustLimit(
+  state: TuiAppState,
+  delta: number,
+  now: number,
+): Promise<void> {
   if (state.config.mode === "time") {
     state.config.time = clamp(state.config.time + delta * 5, 1, 3600);
   } else {
     state.config.words = clamp(state.config.words + delta * 5, 1, 1000);
   }
-  restartWithConfig(state, now);
+  await restartWithConfig(state, now);
 }
 
-function restartWithConfig(state: TuiAppState, now: number): void {
+async function restartWithConfig(
+  state: TuiAppState,
+  now: number,
+): Promise<void> {
   const snapshot = state.engine.getState();
+  if (snapshot.result !== null) state.lastResult = snapshot.result;
   const config = coreConfigFromTui(state.config, snapshot.config);
-  state.engineOptions = restartOptionsFromSnapshot(snapshot, config);
+  if (state.resolveEngineOptions === undefined) {
+    state.engineOptions = restartOptionsFromSnapshot(snapshot, config);
+  } else {
+    state.contentSeed += 1;
+    state.engineOptions = await state.resolveEngineOptions(
+      cloneTuiConfig(state.config),
+      {
+        seed: state.contentSeed,
+        reason: "config",
+      },
+    );
+  }
   state.engine.restart(state.engineOptions, now);
   state.screen = state.screen === "result" ? "test" : state.screen;
 }
@@ -346,6 +599,28 @@ function restartOptionsFromSnapshot(
     return { words: wordsForRestart(snapshot.words, config), config };
   }
   return { generated: snapshot.generated, config };
+}
+
+function continueOptionsFromSnapshot(
+  snapshot: EngineSnapshot,
+  config: CoreConfigInput,
+  seed: number,
+): TypingEngineOptions {
+  if (config.mode === "zen") {
+    return restartOptionsFromSnapshot(snapshot, config);
+  }
+  const words = wordsForContinue(snapshot.words, config, seed);
+  if (words.length <= 1 && snapshot.words.length <= 1) {
+    return restartOptionsFromSnapshot(snapshot, config);
+  }
+  return {
+    generated: {
+      ...snapshot.generated,
+      words,
+      targetText: words.join(" "),
+    },
+    config,
+  };
 }
 
 function wordsForRestart(
@@ -365,6 +640,21 @@ function wordsForRestart(
   return output;
 }
 
+function wordsForContinue(
+  words: readonly string[],
+  config: CoreConfigInput,
+  seed: number,
+): string[] {
+  const source = words.length > 0 ? words : ["the", "quick", "brown", "fox"];
+  if (source.length <= 1) return wordsForRestart(source, config);
+  const offset = Math.abs(seed) % source.length;
+  const rotated =
+    offset === 0
+      ? [...source.slice(1), source[0] as string]
+      : [...source.slice(offset), ...source.slice(0, offset)];
+  return wordsForRestart(rotated, config);
+}
+
 function coreConfigFromTui(
   config: TuiConfig,
   fallback: CoreConfigInput,
@@ -377,7 +667,9 @@ function coreConfigFromTui(
         ? config.time
         : config.mode === "words"
           ? config.words
-          : fallback.mode2,
+          : config.mode === "quote"
+            ? (config.quoteId ?? config.quoteLength)
+            : fallback.mode2,
     language: config.language,
     punctuation: config.punctuation,
     numbers: config.numbers,

@@ -27,7 +27,7 @@ export function renderResultScreen(
             "",
             renderResultChart(result.chartData, options),
             "",
-            "enter/tab restart  esc/ctrl+c quit",
+            "c continue  enter/tab redo  s stats  m menu  esc/ctrl+c quit",
           ],
           columns,
         );

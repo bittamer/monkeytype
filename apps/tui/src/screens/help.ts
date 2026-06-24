@@ -17,8 +17,17 @@ export function renderHelpScreen(
     "  enter           finish / close",
     "  ctrl+r or tab   restart",
     "  esc or ctrl+c   back / quit",
+    "  q               quit from non-typing screens",
+    "",
+    "result",
+    "  c               continue with new content",
+    "  enter or tab    redo same content",
+    "  s               stats",
+    "  m               menu",
     "",
     "screens",
+    "  t               typing test from menu",
+    "  s               stats from menu",
     `  ${config.keybindings.settings}  settings`,
     `  ${config.keybindings.commandPalette}  command palette`,
     `  ${config.keybindings.help}  help`,
@@ -27,7 +36,7 @@ export function renderHelpScreen(
     "  Unicode input is supported after the terminal commits it.",
     "  IME preview and bidi layout are terminal-dependent.",
     "",
-    "enter/esc close",
+    "enter/esc close  q quit",
   ];
 
   lines[0] = colorize(lines[0] ?? "", "main", options);

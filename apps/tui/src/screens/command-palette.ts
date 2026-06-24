@@ -18,8 +18,10 @@ export function renderCommandPaletteScreen(
     "  5  restart test",
     "  6  open settings",
     "  7  open help",
+    "  8  main menu",
+    "  9  stats",
     "",
-    "enter/esc close",
+    "enter/esc close  q quit",
   ];
 
   lines[0] = colorize(lines[0] ?? "", "main", options);

@@ -32,10 +32,10 @@ export function renderSettingsScreen(
     `  word rows      ${config.maxWordRows}`,
     "",
     "keys",
-    "  w/t/q mode     p punctuation    n numbers",
+    "  w/t/o mode     p punctuation    n numbers",
     "  d difficulty   s stop errors    r save results",
     "  c compact",
-    "  +/- limit      enter/esc close",
+    "  +/- limit      enter/esc close    q quit",
   ];
 
   lines[0] = colorize(lines[0] ?? "", "main", options);

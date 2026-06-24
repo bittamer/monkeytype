@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { openResultStore } from "@monkeytype/local-user-data";
 import { loadQuotes } from "@monkeytype/terminal-assets";
 import { TypingEngine, type TypingResult } from "@monkeytype/typing-core";
@@ -300,6 +301,47 @@ describe("TUI asset options", () => {
     });
   });
 
+  it("randomizes words, time and quotes with deterministic seeds", async () => {
+    const wordsConfig = {
+      ...defaultTuiConfig,
+      mode: "words" as const,
+      language: "english",
+      words: 12,
+    };
+    const firstWords = await resolveEngineOptions(wordsConfig, { seed: 1 });
+    const repeatedWords = await resolveEngineOptions(wordsConfig, { seed: 1 });
+    const nextWords = await resolveEngineOptions(wordsConfig, { seed: 2 });
+
+    expect(repeatedWords.words).toEqual(firstWords.words);
+    expect(nextWords.words).not.toEqual(firstWords.words);
+
+    const timeConfig = {
+      ...defaultTuiConfig,
+      mode: "time" as const,
+      language: "english",
+      time: 15,
+    };
+    const firstTime = await resolveEngineOptions(timeConfig, { seed: 3 });
+    const nextTime = await resolveEngineOptions(timeConfig, { seed: 4 });
+
+    expect(firstTime.words?.slice(0, 20)).not.toEqual(
+      nextTime.words?.slice(0, 20),
+    );
+
+    const quoteConfig = {
+      ...defaultTuiConfig,
+      mode: "quote" as const,
+      language: "english",
+      quoteLength: 0 as const,
+    };
+    const firstQuote = await resolveEngineOptions(quoteConfig, { seed: 1 });
+    const nextQuote = await resolveEngineOptions(quoteConfig, { seed: 2 });
+
+    expect(firstQuote.generated?.source).toBe("quote");
+    expect(nextQuote.generated?.source).toBe("quote");
+    expect(nextQuote.generated?.quoteId).not.toBe(firstQuote.generated?.quoteId);
+  });
+
   it("reports missing assets as CLI argument errors", async () => {
     await expect(
       resolveEngineOptions({
@@ -318,13 +360,16 @@ describe("TUI asset options", () => {
   });
 
   it("applies terminal funboxes to generated words", async () => {
-    const options = await resolveEngineOptions({
-      ...defaultTuiConfig,
-      mode: "words",
-      words: 2,
-      language: "english",
-      funboxes: ["capitals", "rot13"],
-    });
+    const options = await resolveEngineOptions(
+      {
+        ...defaultTuiConfig,
+        mode: "words",
+        words: 2,
+        language: "english",
+        funboxes: ["capitals", "rot13"],
+      },
+      { seed: 0 },
+    );
 
     expect(options.config?.funboxes).toEqual(["capitals", "rot13"]);
     expect(options.words?.slice(0, 2)).toEqual(["Gur", "Or"]);
@@ -546,6 +591,36 @@ describe("TUI asset options", () => {
 
     expect(versionOut.output()).toBe(`${tuiVersion}\n`);
     expect(colorOut.output()).toContain("[38;2;");
+  });
+
+  it("quits interactive app with q and pauses stdin", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
+    const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
+    process.env["MONKEYTYPE_TUI_DATA_DIR"] = dataDir;
+    const stdin = createInteractiveInput("q");
+    const stdout = createInteractiveOutput();
+    const stderr = createBufferedStream();
+
+    try {
+      await runSpikeTui({
+        argv: ["--no-config", "--color-mode", "none"],
+        stdin,
+        stdout,
+        stderr,
+        now: () => 0,
+      });
+    } finally {
+      if (oldDataDir === undefined) {
+        delete process.env["MONKEYTYPE_TUI_DATA_DIR"];
+      } else {
+        process.env["MONKEYTYPE_TUI_DATA_DIR"] = oldDataDir;
+      }
+    }
+
+    expect(stdin.rawModes()).toEqual([true, false]);
+    expect(stdin.wasPaused()).toBe(true);
+    expect(stdout.output()).toContain("Main Menu");
+    expect(stderr.output()).toBe("");
   });
 
   it("renders filtered local history and result detail", async () => {
@@ -801,6 +876,68 @@ function createBufferedStream(): NodeJS.WriteStream & { output: () => string } {
     output: () => output,
   } as NodeJS.WriteStream & { output: () => string };
 }
+
+function createInteractiveInput(
+  sequence: string,
+): InteractiveInput {
+  const stream = new PassThrough() as unknown as InteractiveInput;
+  const rawModes: boolean[] = [];
+  let paused = false;
+  const resume = stream.resume.bind(stream);
+  const pause = stream.pause.bind(stream);
+  stream.isTTY = true;
+  stream.setRawMode = (enabled: boolean): InteractiveInput => {
+    rawModes.push(enabled);
+    return stream;
+  };
+  stream.resume = (): InteractiveInput => {
+    resume();
+    setImmediate(() => {
+      stream.emit("keypress", sequence, { name: sequence });
+    });
+    return stream;
+  };
+  stream.pause = (): InteractiveInput => {
+    paused = true;
+    pause();
+    return stream;
+  };
+  stream.rawModes = () => rawModes;
+  stream.wasPaused = () => paused;
+  return stream;
+}
+
+type InteractiveInput = NodeJS.ReadStream & {
+  isTTY: boolean;
+  setRawMode: (enabled: boolean) => InteractiveInput;
+  rawModes: () => boolean[];
+  wasPaused: () => boolean;
+};
+
+function createInteractiveOutput(): InteractiveOutput {
+  const stream = new PassThrough() as unknown as InteractiveOutput;
+  let output = "";
+  stream.isTTY = true;
+  stream.columns = 80;
+  stream.rows = 24;
+  stream.hasColors = () => false;
+  stream.getColorDepth = () => 1;
+  stream.write = (chunk: string | Uint8Array): boolean => {
+    output += chunk.toString();
+    return true;
+  };
+  stream.output = () => output;
+  return stream;
+}
+
+type InteractiveOutput = NodeJS.WriteStream & {
+  isTTY: boolean;
+  columns: number;
+  rows: number;
+  hasColors: (count?: number) => boolean;
+  getColorDepth: () => number;
+  output: () => string;
+};
 
 function fixedIds(ids: string[]): () => string {
   let index = 0;

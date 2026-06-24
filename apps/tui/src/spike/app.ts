@@ -9,6 +9,7 @@ import {
 } from "@monkeytype/terminal-assets";
 import {
   openResultStore,
+  resolveTuiDataPaths,
   type ResultStore,
   type SavedResult,
   type SavedCustomText,
@@ -38,8 +39,10 @@ import {
 import {
   createAppState,
   dispatchTerminalEvent,
+  refreshAppStats,
   tickAppState,
   type TuiAppState,
+  type TuiStatsSnapshot,
 } from "../state/app-state.js";
 import { renderResultChart } from "../screens/result-chart.js";
 import {
@@ -145,6 +148,7 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
         engineOptions,
         config,
         configPath: parsed.noConfig ? null : runtimeConfig.path,
+        contentResultStore: resultStore,
         resultTags: parsed.resultTags,
         theme,
         stdin: options.stdin,
@@ -170,8 +174,8 @@ function helpText(): string {
     "A local terminal typing test for Monkeytype.",
     "",
     "Usage:",
-    "  monkeytype-tui              Start with saved config or defaults",
-    "  monkeytype-tui --time 30    Start a 30 second test",
+    "  monkeytype-tui              Open the interactive main menu",
+    "  monkeytype-tui --time 30    Open the menu configured for a 30 second test",
     "  monkeytype-tui --language english_1k --words 25",
     "  monkeytype-tui --quote-length short",
     "  monkeytype-tui --mode custom --custom-text 'one two'",
@@ -194,22 +198,32 @@ async function runInteractive(
     engineOptions: TypingEngineOptions;
     config: TuiConfig;
     configPath: string | null;
+    contentResultStore: ResultStore | null;
     resultTags: string[];
     theme: AnsiTheme;
     stdin: ReadStream;
     stdout: WriteStream;
   },
 ): Promise<void> {
-  const state = createAppState(options.engineOptions, options.config);
   const initialConfig = cloneTuiConfig(options.config);
-  let resultStore: ResultStore | null = null;
-  if (options.config.resultSaving) {
+  const dataPaths = resolveTuiDataPaths();
+  let resultStore: ResultStore | null = options.contentResultStore;
+  let ownsResultStore = false;
+  if (resultStore === null) {
     try {
       resultStore = await openResultStore();
+      ownsResultStore = true;
     } catch {
       resultStore = null;
     }
   }
+  const state = createAppState(options.engineOptions, options.config, {
+    resolveEngineOptions: async (config) =>
+      await resolveEngineOptions(config, {
+        resultStore: resultStore ?? undefined,
+      }),
+    loadStats: () => loadStatsSnapshot(resultStore, dataPaths.databasePath),
+  });
   let savedResultId: string | null = null;
   let resultSavingDisabled = false;
   const render = (): void => {
@@ -217,8 +231,9 @@ async function runInteractive(
     options.stdout.write(renderApp(state, renderOptions(options, state)));
   };
   const cleanup = (): void => {
-    resultStore?.close();
+    if (ownsResultStore) resultStore?.close();
     options.stdin.setRawMode(false);
+    options.stdin.pause();
     options.stdout.write(`${ansi.reset}${ansi.showCursor}\n`);
   };
   const saveCompletedResult = (): void => {
@@ -246,6 +261,7 @@ async function runInteractive(
         eventLog: snapshot.eventLog,
       });
       savedResultId = saved.id;
+      refreshAppStats(state);
     } catch {
       resultSavingDisabled = true;
     }
@@ -265,6 +281,7 @@ async function runInteractive(
     | ((sequence: string | undefined, key: readline.Key) => void)
     | null = null;
   let handleResize: (() => void) | null = null;
+  let inputQueue: Promise<void> = Promise.resolve();
 
   try {
     render();
@@ -307,22 +324,31 @@ async function runInteractive(
         sequence: string | undefined,
         key: readline.Key,
       ): void => {
-        try {
-          const event = normalizeKeypress(
-            sequence,
-            key,
-            options.now(),
-            state.config.keybindings,
-          );
-          if (dispatchTerminalEvent(state, event)) {
-            finish();
-            return;
+        inputQueue = inputQueue.then(async () => {
+          try {
+            if (done) return undefined;
+            const event = normalizeKeypress(
+              sequence,
+              key,
+              options.now(),
+              state.config.keybindings,
+            );
+            if (await dispatchTerminalEvent(state, event)) {
+              finish();
+              return undefined;
+            }
+            saveCompletedResult();
+            render();
+            return undefined;
+          } catch (error) {
+            fail(error);
+            return undefined;
           }
-          saveCompletedResult();
-          render();
-        } catch (error) {
+        });
+        inputQueue = inputQueue.catch((error: unknown) => {
           fail(error);
-        }
+          return undefined;
+        });
       };
       options.stdin.on("keypress", handleKeypress);
       handleResize = (): void => {
@@ -344,6 +370,25 @@ async function runInteractive(
     }
     cleanup();
     await saveInteractiveConfig(state.config, initialConfig, options);
+  }
+}
+
+function loadStatsSnapshot(
+  store: ResultStore | null,
+  storagePath: string,
+): TuiStatsSnapshot | null {
+  if (store === null) return null;
+  try {
+    return {
+      local: store.getLocalStats(),
+      recentResults: store.listResults({ limit: 4 }),
+      personalBests: store.listPersonalBests(),
+      activityDays: store.listActivityDays(3),
+      weakWords: store.getWeakWords(5),
+      storagePath,
+    };
+  } catch {
+    return null;
   }
 }
 
