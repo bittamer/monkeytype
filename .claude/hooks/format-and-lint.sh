@@ -6,22 +6,32 @@ if [[ -z "$FILE_PATH" ]]; then
   exit 0
 fi
 
-# Only run on ts/tsx/js/jsx files
-if [[ "$FILE_PATH" != *.ts && "$FILE_PATH" != *.tsx && "$FILE_PATH" != *.js && "$FILE_PATH" != *.jsx ]]; then
+# Only run on ts/js files
+if [[ "$FILE_PATH" != *.ts && "$FILE_PATH" != *.js ]]; then
   exit 0
 fi
 
-npx oxfmt "$FILE_PATH" >&2 || true
-npx oxlint --type-aware --type-check "$FILE_PATH" >&2 || true
+pnpm exec oxfmt "$FILE_PATH" >&2 || true
+pnpm exec oxlint --type-aware --type-check --format agent "$FILE_PATH" >&2 || true
 
 # Run matching test file if it exists
-# Map frontend/src/ts/<path>/<file>.ts(x) -> frontend/__tests__/<path>/<file>.spec.ts(x)
-if [[ "$FILE_PATH" == frontend/src/ts/* ]]; then
-  REL="${FILE_PATH#frontend/src/ts/}"
-  BASE="${REL%.*}"
-  EXT="${REL##*.}"
-  TEST_FILE="frontend/__tests__/${BASE}.spec.${EXT}"
+# Map apps/tui/src/<path>/<file>.ts -> apps/tui/src/__tests__/<file>.test.ts
+if [[ "$FILE_PATH" == apps/tui/src/*.ts || "$FILE_PATH" == apps/tui/src/*/*.ts ]]; then
+  REL="${FILE_PATH#apps/tui/src/}"
+  BASE="$(basename "${REL%.*}")"
+  TEST_FILE="apps/tui/src/__tests__/${BASE}.test.ts"
   if [[ -f "$TEST_FILE" ]]; then
-    npx vitest run "$TEST_FILE" >&2 || true
+    pnpm vitest run "$TEST_FILE" >&2 || true
+  fi
+fi
+
+# Map packages/<pkg>/src/<file>.ts -> packages/<pkg>/__test__/<file>.spec.ts
+if [[ "$FILE_PATH" == packages/*/src/*.ts ]]; then
+  PACKAGE_DIR="${FILE_PATH%%/src/*}"
+  REL="${FILE_PATH#"$PACKAGE_DIR"/src/}"
+  BASE="${REL%.*}"
+  TEST_FILE="${PACKAGE_DIR}/__test__/${BASE}.spec.ts"
+  if [[ -f "$TEST_FILE" ]]; then
+    pnpm vitest run "$TEST_FILE" >&2 || true
   fi
 fi
