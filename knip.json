@@ -1,12 +1,20 @@
 {
+  "entry": [".husky/*", "commitlint.config.cjs"],
   "workspaces": {
     "apps/*": {
-      "entry": "src/cli.ts",
-      "project": "src/**/*.ts"
+      "entry": [
+        "scripts/*.mjs",
+        "src/cli.ts",
+        "src/index.ts",
+        "tsup.config.js"
+      ],
+      "project": ["scripts/*.mjs", "src/**/*.ts", "tsup.config.js"]
     },
     "packages/*": {
-      "entry": "src/index.ts",
-      "project": "src/**/*.ts"
+      "entry": ["src/index.ts", "tsup.config.js"],
+      "project": ["src/**/*.ts", "tsup.config.js"]
     }
-  }
+  },
+  "ignoreDependencies": ["@commitlint/cli", "@commitlint/config-conventional"],
+  "ignoreBinaries": ["package-smoke", "smoke"]
 }

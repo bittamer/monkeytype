@@ -5,11 +5,8 @@ import { renderMenuScreen } from "../screens/menu.js";
 import { renderResultScreen } from "../screens/result.js";
 import { renderSettingsScreen } from "../screens/settings.js";
 import { renderStatsScreen } from "../screens/stats.js";
-import {
-  renderTestScreen,
-  renderWords,
-  type RenderOptions,
-} from "../screens/test.js";
+import { renderTestScreen, renderWords } from "../screens/test.js";
+import type { RenderOptions } from "../screens/types.js";
 import type { TuiAppState } from "../state/app-state.js";
 
 export type { RenderOptions };

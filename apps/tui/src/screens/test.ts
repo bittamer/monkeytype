@@ -1,25 +1,10 @@
 import type { EngineSnapshot } from "@monkeytype/typing-core";
-import {
-  ansi,
-  background,
-  colorize,
-  renderColorMode,
-  type AnsiTheme,
-  type ResolvedColorMode,
-} from "../spike/ansi.js";
+import { ansi, colorize, renderColorMode } from "../spike/ansi.js";
 import { cellWidth, graphemes } from "../spike/unicode.js";
+import { renderScreen } from "./layout.js";
+import type { RenderOptions } from "./types.js";
 
-export type RenderOptions = {
-  columns: number;
-  rows?: number;
-  color: boolean;
-  colorMode?: ResolvedColorMode;
-  theme?: AnsiTheme;
-  now?: number;
-  maxWordRows?: number;
-  compact?: boolean;
-  showCommandHints?: boolean;
-};
+export type { RenderOptions } from "./types.js";
 
 export function renderTestScreen(
   snapshot: EngineSnapshot,
@@ -44,7 +29,7 @@ export function renderTestScreen(
           : ["ctrl+r restart  enter finish  esc/ctrl+c quit"]),
       ];
 
-  return `${ansi.clear}${background(options)}${lines.join("\n")}${ansi.reset}`;
+  return renderScreen(lines, options);
 }
 
 export function renderWords(
@@ -250,6 +235,10 @@ function createWrappedWriter(
     },
     push(value: string, width: number): boolean {
       if (truncated) return false;
+      if (width > maxColumns) {
+        appendEllipsis();
+        return false;
+      }
       if (lineWidth > 0 && lineWidth + width > maxColumns && !this.newLine()) {
         appendEllipsis();
         return false;

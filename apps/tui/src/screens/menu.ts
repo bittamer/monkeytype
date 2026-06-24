@@ -1,12 +1,13 @@
 import type { TuiConfig } from "../config.js";
-import { ansi, background, colorize } from "../spike/ansi.js";
-import type { RenderOptions } from "./test.js";
+import { colorize } from "../spike/ansi.js";
+import { renderScreen } from "./layout.js";
+import type { RenderOptions } from "./types.js";
 
 export function renderMenuScreen(
   config: TuiConfig,
   options: RenderOptions,
 ): string {
-  const mode2 = config.mode === "time" ? `${config.time}s` : config.words;
+  const mode2 = currentModeDetail(config);
   const lines = [
     colorize("Monkeytype TUI", "main", options),
     "Main Menu",
@@ -22,5 +23,35 @@ export function renderMenuScreen(
     "q or esc/ctrl+c quit",
   ];
 
-  return `${ansi.clear}${background(options)}${lines.join("\n")}${ansi.reset}`;
+  return renderScreen(lines, options);
+}
+
+function currentModeDetail(config: TuiConfig): string {
+  if (config.mode === "time") return `${config.time}s`;
+  if (config.mode === "words") return String(config.words);
+  if (config.mode === "quote") return quoteLengthName(config.quoteLength);
+  if (config.mode === "custom") {
+    if (config.customText !== null) {
+      return String(
+        config.customText.trim().split(/\s+/u).filter(Boolean).length,
+      );
+    }
+    return config.customTextName ?? "text";
+  }
+  return "free";
+}
+
+function quoteLengthName(value: TuiConfig["quoteLength"]): string {
+  switch (value) {
+    case 0:
+      return "short";
+    case 1:
+      return "medium";
+    case 2:
+      return "long";
+    case 3:
+      return "thicc";
+    default:
+      return "unknown";
+  }
 }

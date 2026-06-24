@@ -77,12 +77,15 @@ describe("result store", () => {
       terminal: "xterm-256color",
       terminalColumns: 100,
       terminalRows: 40,
+      tags: ["daily", "practice"],
     });
     const second = store.saveResult(result({ wpm: 90, accuracy: 97 }));
 
     expect(first.isPb).toBe(true);
     expect(second.isPb).toBe(true);
     expect(store.listResults()).toHaveLength(2);
+    expect(store.listResults({ tags: ["daily", "practice"] })).toHaveLength(1);
+    expect(store.listResults({ tags: ["daily", "missing"] })).toHaveLength(0);
     expect(store.listResults({ limit: 1 })[0]).toMatchObject({
       id: "result-2",
       isPb: true,

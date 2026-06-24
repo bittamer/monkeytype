@@ -1,6 +1,7 @@
 import type { TuiConfig } from "../config.js";
-import { ansi, background, colorize } from "../spike/ansi.js";
-import type { RenderOptions } from "./test.js";
+import { colorize } from "../spike/ansi.js";
+import { renderScreen } from "./layout.js";
+import type { RenderOptions } from "./types.js";
 
 export function renderCommandPaletteScreen(
   config: TuiConfig,
@@ -25,7 +26,7 @@ export function renderCommandPaletteScreen(
   ];
 
   lines[0] = colorize(lines[0] ?? "", "main", options);
-  return `${ansi.clear}${background(options)}${lines.join("\n")}${ansi.reset}`;
+  return renderScreen(lines, options);
 }
 
 function onOff(value: boolean): string {

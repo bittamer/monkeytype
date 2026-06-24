@@ -13,6 +13,9 @@ import {
 } from "../state/app-state.js";
 import { stripAnsi } from "../spike/ansi.js";
 import { renderApp, renderSpike, renderWords } from "../spike/render.js";
+import { cellWidth } from "../spike/unicode.js";
+import { fitScreenLines } from "../screens/layout.js";
+import { renderMenuScreen } from "../screens/menu.js";
 
 describe("TUI app state", () => {
   it("routes completed tests to result and restarts from result", async () => {
@@ -398,6 +401,29 @@ describe("TUI time rendering", () => {
     }
   });
 
+  it("keeps fullwidth text within tiny terminal columns", () => {
+    const engine = new TypingEngine({
+      words: ["界"],
+      config: { mode: "words", mode2: 1 },
+    });
+
+    const rendered = stripAnsi(
+      renderWords(engine.getState(), {
+        columns: 1,
+        color: false,
+        maxWordRows: 1,
+      }),
+    );
+    const fitted = fitScreenLines(["界界"], { columns: 3, color: false });
+
+    for (const line of rendered.split("\n")) {
+      expect(cellWidth(line)).toBeLessThanOrEqual(1);
+    }
+    for (const line of fitted) {
+      expect(cellWidth(line)).toBeLessThanOrEqual(3);
+    }
+  });
+
   it("supports compact and terminal color modes", () => {
     const engine = new TypingEngine({
       words: ["one", "two"],
@@ -468,6 +494,14 @@ describe("TUI time rendering", () => {
     expect(
       stripAnsi(renderApp(state, { columns: 80, color: false })),
     ).toContain("Main Menu");
+    expect(
+      stripAnsi(
+        renderMenuScreen(
+          { ...defaultTuiConfig, mode: "custom", customText: "abc def" },
+          { columns: 80, color: false },
+        ),
+      ),
+    ).toContain("current  custom 2  english");
 
     await dispatchTerminalEvent(state, { type: "insert", text: "s", now: 0 });
     expect(
@@ -492,6 +526,24 @@ describe("TUI time rendering", () => {
     expect(
       stripAnsi(renderApp(state, { columns: 80, color: false })),
     ).toContain("Command Palette");
+  });
+
+  it("clips overlay screens to small terminal height", async () => {
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+    );
+
+    await dispatchTerminalEvent(state, { type: "openSettings", now: 0 });
+    const rendered = stripAnsi(
+      renderApp(state, { columns: 30, rows: 8, color: false }),
+    );
+
+    expect(rendered.split("\n")).toHaveLength(8);
+    expect(rendered).toContain("... more");
   });
 });
 

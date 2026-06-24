@@ -16,7 +16,7 @@ monkeytype-tui --mode zen
 monkeytype-tui --funbox capitals,rot13
 monkeytype-tui --theme serika_dark --color-mode truecolor
 monkeytype-tui --history
-monkeytype-tui --history --tag daily --pb-only --min-wpm 80
+monkeytype-tui --history --tag daily,practice --pb-only --min-wpm 80
 monkeytype-tui --activity
 monkeytype-tui --xp
 monkeytype-tui --weak-spots
@@ -36,6 +36,13 @@ monkeytype-tui --favorite-quotes
 monkeytype-tui --favorite-quote 12
 monkeytype-tui --self-test
 ```
+
+`--result-tag` accepts comma-separated tags when saving a result.
+`--history --tag` accepts the same comma-separated form and matches results
+that have every requested tag.
+
+`--save-config` writes config and exits cleanly in noninteractive shells. Combine
+it with `--show-config` to both save and print the resolved config.
 
 Install after publish:
 

@@ -142,6 +142,25 @@ describe("Phase 0 terminal helpers", () => {
     expect(stripAnsi(rendered)).toContain("Result");
     expect(stripAnsi(rendered)).toContain("wpm 12.00");
   });
+
+  it("renders invalid too-short results without normal WPM metrics", () => {
+    const engine = new TypingEngine({
+      words: ["with", "the", "of"],
+      config: { mode: "words", mode2: 3 },
+    });
+    engine.insertText("w", 1_000);
+    engine.insertText("ith the of", 1_002);
+
+    const rendered = stripAnsi(
+      renderSpike(engine.getState(), {
+        columns: 80,
+        color: false,
+      }),
+    );
+
+    expect(rendered).toContain("invalid result  tooShort");
+    expect(rendered).not.toContain("66000");
+  });
 });
 
 describe("TUI asset options", () => {
@@ -223,7 +242,7 @@ describe("TUI asset options", () => {
         "--mode",
         "custom",
         "--custom-text",
-        "one two",
+        "-dash words",
         "--save-custom-text",
         "daily",
       ]),
@@ -231,7 +250,7 @@ describe("TUI asset options", () => {
       saveCustomTextName: "daily",
       overrides: {
         mode: "custom",
-        customText: "one two",
+        customText: "-dash words",
       },
     });
     expect(parseTuiArgs(["--mode", "zen"])).toMatchObject({
@@ -252,7 +271,7 @@ describe("TUI asset options", () => {
     });
     expect(parseTuiArgs(["--tag", "daily,practice"])).toMatchObject({
       history: true,
-      historyTag: "daily,practice",
+      historyTags: ["daily", "practice"],
       resultTags: [],
     });
     expect(parseTuiArgs(["--result-tag", "daily,practice"])).toMatchObject({
@@ -637,10 +656,12 @@ describe("TUI asset options", () => {
       terminal: "xterm-256color",
       terminalColumns: 100,
       terminalRows: 40,
+      tags: ["daily", "practice"],
     });
     store.saveResult(result({ language: "spanish", wpm: 80 }));
     store.close();
     const historyOut = createBufferedStream();
+    const taggedHistoryOut = createBufferedStream();
     const detailOut = createBufferedStream();
 
     try {
@@ -648,6 +669,13 @@ describe("TUI asset options", () => {
         argv: ["--history", "--mode", "words", "--language", "english"],
         stdin: { isTTY: false } as NodeJS.ReadStream,
         stdout: historyOut,
+        stderr: createBufferedStream(),
+        now: () => 0,
+      });
+      await runSpikeTui({
+        argv: ["--history", "--tag", "daily,practice"],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: taggedHistoryOut,
         stderr: createBufferedStream(),
         now: () => 0,
       });
@@ -668,6 +696,8 @@ describe("TUI asset options", () => {
 
     expect(historyOut.output()).toContain("english-words");
     expect(historyOut.output()).not.toContain("spanish-words");
+    expect(taggedHistoryOut.output()).toContain("english-words");
+    expect(taggedHistoryOut.output()).not.toContain("spanish-words");
     expect(detailOut.output()).toContain("pb yes");
     expect(detailOut.output()).toContain("duration 30.00s");
     expect(detailOut.output()).toContain("terminal xterm-256color 100x40");
@@ -783,6 +813,7 @@ describe("TUI asset options", () => {
     const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
     process.env["MONKEYTYPE_TUI_DATA_DIR"] = dataDir;
     const saveOut = createBufferedStream();
+    const dashSaveOut = createBufferedStream();
     const listOut = createBufferedStream();
 
     try {
@@ -795,6 +826,13 @@ describe("TUI asset options", () => {
         ],
         stdin: { isTTY: false } as NodeJS.ReadStream,
         stdout: saveOut,
+        stderr: createBufferedStream(),
+        now: () => 0,
+      });
+      await runSpikeTui({
+        argv: ["--custom-text", "-dash words", "--save-custom-text", "dash"],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: dashSaveOut,
         stderr: createBufferedStream(),
         now: () => 0,
       });
@@ -814,17 +852,24 @@ describe("TUI asset options", () => {
     }
 
     expect(saveOut.output()).toContain("Custom text saved: file-sample");
+    expect(dashSaveOut.output()).toContain("Custom text saved: dash");
     expect(listOut.output()).toContain("file-sample");
+    expect(listOut.output()).toContain("dash");
     expect(listOut.output()).toContain("3 words");
+    expect(listOut.output()).toContain("2 words");
   });
 
   it("exports, imports and prints normalized config through the CLI facade", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-config-"));
     const exportPath = path.join(dir, "export.json");
     const configPath = path.join(dir, "config.json");
+    const savePath = path.join(dir, "save.json");
+    const saveShowPath = path.join(dir, "save-show.json");
     const exportOut = createBufferedStream();
     const importOut = createBufferedStream();
     const showOut = createBufferedStream();
+    const saveOut = createBufferedStream();
+    const saveShowOut = createBufferedStream();
 
     await runSpikeTui({
       argv: [
@@ -855,15 +900,42 @@ describe("TUI asset options", () => {
       stderr: createBufferedStream(),
       now: () => 0,
     });
+    await runSpikeTui({
+      argv: ["--config", savePath, "--save-config", "--time", "17"],
+      stdin: { isTTY: false } as NodeJS.ReadStream,
+      stdout: saveOut,
+      stderr: createBufferedStream(),
+      now: () => 0,
+    });
+    await runSpikeTui({
+      argv: [
+        "--config",
+        saveShowPath,
+        "--save-config",
+        "--show-config",
+        "--time",
+        "19",
+      ],
+      stdin: { isTTY: false } as NodeJS.ReadStream,
+      stdout: saveShowOut,
+      stderr: createBufferedStream(),
+      now: () => 0,
+    });
 
     await expect(readFile(exportPath, "utf8")).resolves.toContain(
       '"app": "monkeytype-tui"',
+    );
+    await expect(readFile(savePath, "utf8")).resolves.toContain('"time": 17');
+    await expect(readFile(saveShowPath, "utf8")).resolves.toContain(
+      '"time": 19',
     );
     expect(exportOut.output()).toContain("Config exported:");
     expect(importOut.output()).toContain("Config imported:");
     expect(showOut.output()).toContain('"mode": "time"');
     expect(showOut.output()).toContain('"time": 15');
     expect(showOut.output()).toContain('"commandPalette": "ctrl+k"');
+    expect(saveOut.output()).toContain("Config saved:");
+    expect(saveShowOut.output()).toContain('"time": 19');
   });
 });
 

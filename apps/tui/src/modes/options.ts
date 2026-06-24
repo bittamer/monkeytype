@@ -31,7 +31,7 @@ export type ParsedTuiArgs = {
   history: boolean;
   historyLimit: number;
   resultId?: string;
-  historyTag?: string;
+  historyTags: string[];
   pbOnly: boolean;
   minWpm?: number;
   resultTags: string[];
@@ -71,6 +71,7 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
     selfTest: false,
     history: false,
     historyLimit: 20,
+    historyTags: [],
     pbOnly: false,
     resultTags: [],
     activity: false,
@@ -112,7 +113,7 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
         index++;
         break;
       case "--tag":
-        parsed.historyTag = readRequiredValue(arg, next);
+        parsed.historyTags.push(...readTags(readRequiredValue(arg, next)));
         parsed.history = true;
         index++;
         break;
@@ -699,7 +700,7 @@ function readInteger(
 }
 
 function readRequiredValue(option: string, value: string | undefined): string {
-  if (value === undefined || value.startsWith("-")) {
+  if (value === undefined) {
     throw new CliArgumentError(`${option} requires a value`);
   }
   return value;

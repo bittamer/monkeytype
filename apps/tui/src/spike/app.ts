@@ -95,7 +95,9 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
 
     const runtimeConfig = await resolveRuntimeConfig(parsed);
     const config = runtimeConfig.config;
-    if (await runConfigAction(options, parsed, config)) return;
+    if (await runConfigAction(options, parsed, config, runtimeConfig.path)) {
+      return;
+    }
     if (await runLocalDataAction(options, parsed, config)) return;
 
     const resultStore = await openResultStoreForConfig(parsed, config);
@@ -111,10 +113,6 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
         resultStore: resultStore ?? undefined,
       });
       const theme = await resolveTheme(config.theme);
-
-      if (parsed.saveConfig) {
-        await saveTuiConfig(config, runtimeConfig.path);
-      }
 
       if (parsed.selfTest) {
         const state = runSelfTest(config, engineOptions);
@@ -230,12 +228,6 @@ async function runInteractive(
     options.stdout.write(ansi.hideCursor);
     options.stdout.write(renderApp(state, renderOptions(options, state)));
   };
-  const cleanup = (): void => {
-    if (ownsResultStore) resultStore?.close();
-    options.stdin.setRawMode(false);
-    options.stdin.pause();
-    options.stdout.write(`${ansi.reset}${ansi.showCursor}\n`);
-  };
   const saveCompletedResult = (): void => {
     const snapshot = state.engine.getState();
     if (snapshot.result === null) {
@@ -281,7 +273,9 @@ async function runInteractive(
     | ((sequence: string | undefined, key: readline.Key) => void)
     | null = null;
   let handleResize: (() => void) | null = null;
+  let removeSignalHandlers = (): void => undefined;
   let inputQueue: Promise<void> = Promise.resolve();
+  let cleanedUp = false;
 
   try {
     render();
@@ -303,6 +297,7 @@ async function runInteractive(
           handleResize = null;
         }
       };
+      removeSignalHandlers = installSignalHandlers(cleanup, stop);
       const finish = (): void => {
         stop();
         // oxlint-disable-next-line no-multiple-resolved -- guarded by `done`.
@@ -362,6 +357,7 @@ async function runInteractive(
     });
   } finally {
     if (interval !== null) clearInterval(interval);
+    removeSignalHandlers();
     if (handleKeypress !== null) {
       options.stdin.off("keypress", handleKeypress);
     }
@@ -371,6 +367,41 @@ async function runInteractive(
     cleanup();
     await saveInteractiveConfig(state.config, initialConfig, options);
   }
+
+  function cleanup(): void {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    if (ownsResultStore) resultStore?.close();
+    options.stdin.setRawMode(false);
+    options.stdin.pause();
+    options.stdout.write(`${ansi.reset}${ansi.showCursor}\n`);
+  }
+}
+
+function installSignalHandlers(
+  cleanup: () => void,
+  stop: () => void,
+): () => void {
+  const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
+  let removed = false;
+  const remove = (): void => {
+    if (removed) return;
+    removed = true;
+    for (const signal of signals) {
+      process.off(signal, handleSignal);
+    }
+  };
+  const handleSignal = (signal: NodeJS.Signals): void => {
+    stop();
+    cleanup();
+    remove();
+    process.kill(process.pid, signal);
+  };
+
+  for (const signal of signals) {
+    process.on(signal, handleSignal);
+  }
+  return remove;
 }
 
 function loadStatsSnapshot(
@@ -474,7 +505,7 @@ async function renderStoredResults(
           limit: parsed.historyLimit,
           mode: parsed.overrides.mode,
           language: parsed.overrides.language,
-          tag: parsed.historyTag,
+          tags: parsed.historyTags,
           pbOnly: parsed.pbOnly,
           minWpm: parsed.minWpm,
         }),
@@ -551,6 +582,7 @@ async function runConfigAction(
   options: SpikeTuiOptions,
   parsed: ParsedTuiArgs,
   config: TuiConfig,
+  configPath: string,
 ): Promise<boolean> {
   if (parsed.importConfigPath !== undefined) {
     const imported = await readImportConfig(parsed.importConfigPath);
@@ -558,6 +590,10 @@ async function runConfigAction(
     await saveTuiConfig(imported, loaded.path);
     options.stdout.write(`Config imported: ${loaded.path}\n`);
     return true;
+  }
+
+  if (parsed.saveConfig) {
+    await saveTuiConfig(config, configPath);
   }
 
   if (parsed.exportConfigPath !== undefined) {
@@ -568,6 +604,11 @@ async function runConfigAction(
 
   if (parsed.showConfig) {
     options.stdout.write(`${JSON.stringify(config, null, 2)}\n`);
+    return true;
+  }
+
+  if (parsed.saveConfig && !parsed.selfTest) {
+    options.stdout.write(`Config saved: ${configPath}\n`);
     return true;
   }
 

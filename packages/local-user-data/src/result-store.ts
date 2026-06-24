@@ -36,6 +36,7 @@ export type ResultListOptions = {
   mode?: TypingResult["mode"];
   language?: string;
   tag?: string;
+  tags?: string[];
   pbOnly?: boolean;
   minWpm?: number;
 };
@@ -172,7 +173,11 @@ export class ResultStore {
       conditions.push("language = ?");
       params.push(options.language);
     }
-    if (options.tag !== undefined) {
+    const tags = normalizeTags([
+      ...(options.tag === undefined ? [] : [options.tag]),
+      ...(options.tags ?? []),
+    ]);
+    for (const tag of tags) {
       conditions.push(`
         EXISTS (
           SELECT 1 FROM result_tags
@@ -180,7 +185,7 @@ export class ResultStore {
             AND result_tags.tag = ?
         )
       `);
-      params.push(normalizeName(options.tag, "tag"));
+      params.push(tag);
     }
     if (options.pbOnly === true) {
       conditions.push(`

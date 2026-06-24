@@ -1,8 +1,9 @@
 import type { TypingResult } from "@monkeytype/typing-core";
 import type { TuiConfig } from "../config.js";
-import { ansi, background, colorize } from "../spike/ansi.js";
+import { colorize } from "../spike/ansi.js";
 import type { TuiStatsSnapshot } from "../state/app-state.js";
-import type { RenderOptions } from "./test.js";
+import { renderScreen } from "./layout.js";
+import type { RenderOptions } from "./types.js";
 
 export function renderStatsScreen(
   stats: TuiStatsSnapshot | null,
@@ -52,19 +53,30 @@ export function renderStatsScreen(
   }
 
   if (result !== null) {
-    lines.push(
-      "",
-      "last result",
-      `  wpm ${result.wpm.toFixed(2)}  raw ${result.rawWpm.toFixed(2)}  acc ${result.accuracy.toFixed(2)}%`,
-      `  consistency ${result.consistency.toFixed(2)}%  duration ${result.durationSeconds.toFixed(2)}s`,
-      `  chars ${result.charStats.correct}/${result.charStats.incorrect}/${result.charStats.extra}/${result.charStats.missed}`,
-      `  mode ${result.mode} ${result.mode2}  ${result.language}`,
-    );
+    lines.push("", "last result", ...renderLastResult(result));
   }
 
   lines.push("", "c continue  t test  m menu  enter/esc back  q quit");
 
-  return `${ansi.clear}${background(options)}${lines.join("\n")}${ansi.reset}`;
+  return renderScreen(lines, options);
+}
+
+function renderLastResult(result: TypingResult): string[] {
+  if (result.bailedOut || result.invalidReason !== null) {
+    return [
+      `  invalid ${result.invalidReason ?? "bailedOut"}`,
+      `  duration ${result.durationSeconds.toFixed(2)}s`,
+      `  chars ${result.charStats.correct}/${result.charStats.incorrect}/${result.charStats.extra}/${result.charStats.missed}`,
+      `  mode ${result.mode} ${result.mode2}  ${result.language}`,
+    ];
+  }
+
+  return [
+    `  wpm ${result.wpm.toFixed(2)}  raw ${result.rawWpm.toFixed(2)}  acc ${result.accuracy.toFixed(2)}%`,
+    `  consistency ${result.consistency.toFixed(2)}%  duration ${result.durationSeconds.toFixed(2)}s`,
+    `  chars ${result.charStats.correct}/${result.charStats.incorrect}/${result.charStats.extra}/${result.charStats.missed}`,
+    `  mode ${result.mode} ${result.mode2}  ${result.language}`,
+  ];
 }
 
 function currentLimit(config: TuiConfig): string {
