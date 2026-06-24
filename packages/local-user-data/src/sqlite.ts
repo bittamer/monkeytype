@@ -28,7 +28,9 @@ async function loadSqlite(): Promise<typeof import("node:sqlite")> {
 async function importSqliteWithoutExperimentalWarning(): Promise<
   typeof import("node:sqlite")
 > {
-  const emitWarning = process.emitWarning;
+  const emitWarning = process.emitWarning.bind(
+    process,
+  ) as typeof process.emitWarning;
   process.emitWarning = (() => undefined) as typeof process.emitWarning;
   try {
     return await import("node:sqlite");

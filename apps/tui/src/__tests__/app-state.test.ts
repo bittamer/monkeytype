@@ -100,9 +100,9 @@ describe("TUI app state", () => {
     state.engine.finish(2_000);
     tickAppState(state, 2_000);
 
-    expect(await dispatchTerminalEvent(state, { type: "quit", now: 3_000 })).toBe(
-      true,
-    );
+    expect(
+      await dispatchTerminalEvent(state, { type: "quit", now: 3_000 }),
+    ).toBe(true);
   });
 
   it("ticks time mode to the result screen", async () => {
@@ -264,7 +264,11 @@ describe("TUI app state", () => {
 
     expect(state.screen).toBe("result");
 
-    await dispatchTerminalEvent(state, { type: "insert", text: "c", now: 2_000 });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "c",
+      now: 2_000,
+    });
 
     expect(state.screen).toBe("test");
     expect(state.engine.getState().config.mode).toBe("quote");
@@ -461,14 +465,14 @@ describe("TUI time rendering", () => {
       defaultTuiConfig,
     );
 
-    expect(stripAnsi(renderApp(state, { columns: 80, color: false }))).toContain(
-      "Main Menu",
-    );
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("Main Menu");
 
     await dispatchTerminalEvent(state, { type: "insert", text: "s", now: 0 });
-    expect(stripAnsi(renderApp(state, { columns: 80, color: false }))).toContain(
-      "Stats",
-    );
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("Stats");
     await dispatchTerminalEvent(state, { type: "submit", now: 500 });
 
     await dispatchTerminalEvent(state, { type: "openSettings", now: 0 });

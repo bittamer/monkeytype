@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { access } from "node:fs/promises";
+import { access, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -19,7 +19,7 @@ await runSpikeTui({
 
 async function setDefaultPackagedAssetsDir(): Promise<void> {
   if (process.env[assetsEnvKey] !== undefined) return;
-  const distDir = path.dirname(fileURLToPath(import.meta.url));
+  const distDir = path.dirname(await realpath(fileURLToPath(import.meta.url)));
   const assetsDir = path.join(distDir, "assets");
   try {
     await access(path.join(assetsDir, "themes.json"));

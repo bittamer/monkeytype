@@ -27,8 +27,10 @@ export function renderStatsScreen(
       storageLine(stats.storagePath, options),
       "",
       "personal bests",
-      ...listOrNone(stats.personalBests.slice(0, 3), (best) =>
-        `  ${compactPbKey(best.pbKey)}  ${best.wpm.toFixed(2)} wpm  ${best.accuracy.toFixed(2)}%`,
+      ...listOrNone(
+        stats.personalBests.slice(0, 3),
+        (best) =>
+          `  ${compactPbKey(best.pbKey)}  ${best.wpm.toFixed(2)} wpm  ${best.accuracy.toFixed(2)}%`,
       ),
       "",
       "recent results",
@@ -38,8 +40,10 @@ export function renderStatsScreen(
       }),
       "",
       "activity",
-      ...listOrNone(stats.activityDays.slice(0, 3), (day) =>
-        `  ${day.day}  ${day.testCount} tests  ${formatDuration(day.seconds)}  ${day.xp} xp`,
+      ...listOrNone(
+        stats.activityDays.slice(0, 3),
+        (day) =>
+          `  ${day.day}  ${day.testCount} tests  ${formatDuration(day.seconds)}  ${day.xp} xp`,
       ),
       "",
       "weak words",
@@ -66,7 +70,8 @@ export function renderStatsScreen(
 function currentLimit(config: TuiConfig): string {
   if (config.mode === "time") return `${config.time}s`;
   if (config.mode === "words") return String(config.words);
-  if (config.mode === "quote") return `quote ${quoteLengthName(config.quoteLength)}`;
+  if (config.mode === "quote")
+    return `quote ${quoteLengthName(config.quoteLength)}`;
   return config.mode;
 }
 
@@ -80,10 +85,7 @@ function formatDuration(seconds: number): string {
   return `${remainingSeconds}s`;
 }
 
-function listOrNone<T>(
-  values: T[],
-  render: (value: T) => string,
-): string[] {
+function listOrNone<T>(values: T[], render: (value: T) => string): string[] {
   if (values.length === 0) return ["  none yet"];
   return values.map(render);
 }

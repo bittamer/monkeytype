@@ -344,7 +344,9 @@ function openOverlay(state: TuiAppState, screen: TuiScreen): void {
 }
 
 function closeOverlay(state: TuiAppState): void {
-  state.screen = isOverlay(state.previousScreen) ? "menu" : state.previousScreen;
+  state.screen = isOverlay(state.previousScreen)
+    ? "menu"
+    : state.previousScreen;
 }
 
 function openStats(state: TuiAppState, previousScreen: TuiScreen): void {

@@ -158,7 +158,7 @@ export async function loadTuiConfig(
       loaded: true,
       corruptPath: null,
     };
-  } catch (error) {
+  } catch {
     const corruptPath = `${configPath}.corrupt.${Date.now()}`;
     await rename(configPath, corruptPath).catch(() => undefined);
     return {

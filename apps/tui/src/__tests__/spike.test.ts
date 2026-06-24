@@ -339,7 +339,9 @@ describe("TUI asset options", () => {
 
     expect(firstQuote.generated?.source).toBe("quote");
     expect(nextQuote.generated?.source).toBe("quote");
-    expect(nextQuote.generated?.quoteId).not.toBe(firstQuote.generated?.quoteId);
+    expect(nextQuote.generated?.quoteId).not.toBe(
+      firstQuote.generated?.quoteId,
+    );
   });
 
   it("reports missing assets as CLI argument errors", async () => {
@@ -877,9 +879,7 @@ function createBufferedStream(): NodeJS.WriteStream & { output: () => string } {
   } as NodeJS.WriteStream & { output: () => string };
 }
 
-function createInteractiveInput(
-  sequence: string,
-): InteractiveInput {
+function createInteractiveInput(sequence: string): InteractiveInput {
   const stream = new PassThrough() as unknown as InteractiveInput;
   const rawModes: boolean[] = [];
   let paused = false;
