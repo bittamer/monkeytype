@@ -115,6 +115,22 @@ describe("TUI config", () => {
     });
   });
 
+  it("drops legacy fields without runtime behavior", () => {
+    const config = normalizeStoredConfig({
+      config: {
+        quickRestart: "enter",
+        showStatusBar: false,
+        confirmQuit: false,
+        layout: "dvorak",
+      },
+    });
+
+    expect("quickRestart" in config).toBe(false);
+    expect("showStatusBar" in config).toBe(false);
+    expect("confirmQuit" in config).toBe(false);
+    expect("layout" in config).toBe(false);
+  });
+
   it("normalizes configurable keybindings", () => {
     expect(
       normalizeStoredConfig({

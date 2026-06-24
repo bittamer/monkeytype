@@ -5,7 +5,6 @@ import type { CoreConfig } from "@monkeytype/typing-core";
 
 export type TuiMode = "words" | "time" | "quote" | "custom" | "zen";
 export type ColorMode = "auto" | "none" | "256" | "truecolor";
-export type QuickRestart = "off" | "esc" | "tab" | "enter";
 export type TuiKeybindings = {
   help: string;
   settings: string;
@@ -31,15 +30,11 @@ export type TuiConfig = {
   blindMode: boolean;
   lazyMode: boolean;
   funboxes: string[];
-  quickRestart: QuickRestart;
   theme: string;
-  layout: string;
   colorMode: ColorMode;
   compactMode: boolean;
   maxWordRows: number;
-  showStatusBar: boolean;
   showCommandHints: boolean;
-  confirmQuit: boolean;
   resultSaving: boolean;
   keybindings: TuiKeybindings;
 };
@@ -84,15 +79,11 @@ export const defaultTuiConfig: TuiConfig = {
   blindMode: false,
   lazyMode: false,
   funboxes: [],
-  quickRestart: "tab",
   theme: "serika_dark",
-  layout: "default",
   colorMode: "auto",
   compactMode: false,
   maxWordRows: 5,
-  showStatusBar: true,
   showCommandHints: true,
-  confirmQuit: true,
   resultSaving: true,
   keybindings: {
     help: "f1",
@@ -250,13 +241,7 @@ export function normalizeTuiConfig(value: unknown): TuiConfig {
     blindMode: readBoolean(value["blindMode"], defaultTuiConfig.blindMode),
     lazyMode: readBoolean(value["lazyMode"], defaultTuiConfig.lazyMode),
     funboxes: readStringList(value["funboxes"]),
-    quickRestart: readEnum(
-      value["quickRestart"],
-      ["off", "esc", "tab", "enter"],
-      defaultTuiConfig.quickRestart,
-    ),
     theme: readString(value["theme"], defaultTuiConfig.theme),
-    layout: readString(value["layout"], defaultTuiConfig.layout),
     colorMode: readEnum(
       value["colorMode"],
       ["auto", "none", "256", "truecolor"],
@@ -272,17 +257,9 @@ export function normalizeTuiConfig(value: unknown): TuiConfig {
       1,
       20,
     ),
-    showStatusBar: readBoolean(
-      value["showStatusBar"],
-      defaultTuiConfig.showStatusBar,
-    ),
     showCommandHints: readBoolean(
       value["showCommandHints"],
       defaultTuiConfig.showCommandHints,
-    ),
-    confirmQuit: readBoolean(
-      value["confirmQuit"],
-      defaultTuiConfig.confirmQuit,
     ),
     resultSaving: readBoolean(
       value["resultSaving"],

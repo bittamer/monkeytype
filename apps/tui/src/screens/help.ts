@@ -34,7 +34,7 @@ export function renderHelpScreen(
     "",
     "terminal notes",
     "  Unicode input is supported after the terminal commits it.",
-    "  IME preview and bidi layout are terminal-dependent.",
+    "  IME preview and bidi rendering are terminal-dependent.",
     "",
     "enter/esc close  q quit",
   ];
