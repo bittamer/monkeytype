@@ -83,7 +83,7 @@ module.exports = {
           },
           build: {
             description:
-              "Changes that affect the build system or external dependencies (example scopes: vite, tsup-node, npm)",
+              "Changes that affect the build system or external dependencies (example scopes: tsup-node, npm)",
             title: "Builds",
             emoji: "🛠",
           },

@@ -15,7 +15,7 @@ Trigger: user asks to review changes, review code, or uses /review
    - **Dead code**: unused imports, variables, functions, or parameters introduced or left behind by the changes
    - **Redundancy**: code that duplicates existing logic or can be simplified
    - **Consistency**: does the change follow patterns established in surrounding code and project conventions (see CLAUDE.md)
-   - **Tailwind**: non-canonical classes, inline styles that should be Tailwind, missing responsive variants if siblings have them
-   - **Solid-specific**: broken reactivity, missing cleanup, doing things not the "Solid way"
+   - **Terminal UX**: clear key handling, readable output without color, stable local data behavior
+   - **TUI scope**: no DOM, web UI, cloud auth, backend API, or runtime network dependency
    - **Improvements**: any other changes that would make the code more robust, readable, maintainable, better
 4. Output a concise list of findings. Highlight which issues should be absolutely fixed before merging/committing. If nothing found, say "No issues found."
