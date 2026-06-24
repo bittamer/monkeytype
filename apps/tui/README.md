@@ -1,67 +1,94 @@
-# Monkeytype TUI
+# Monkeytype TUI Package
 
-Terminal-only Monkeytype for local, single-user typing tests.
+CLI package for the local Monkeytype terminal app.
 
-## Install
-
-Requires Node.js `>=24.11.0 <25`.
+## Usage
 
 ```sh
-npm i -g @monkeytype/tui
 monkeytype-tui
-```
-
-Until the first npm publish, run from a checkout:
-
-```sh
-npm run build-tui
-node apps/tui/dist/cli.js --help
-```
-
-Useful commands:
-
-```sh
 monkeytype-tui --help
 monkeytype-tui --version
 monkeytype-tui --time 30
 monkeytype-tui --words 25 --language english_1k
 monkeytype-tui --mode quote --quote-length short
+monkeytype-tui --mode custom --custom-text "one two"
+monkeytype-tui --mode zen
+monkeytype-tui --funbox capitals,rot13
+monkeytype-tui --theme serika_dark --color-mode truecolor
 monkeytype-tui --history
+monkeytype-tui --history --tag daily --pb-only --min-wpm 80
+monkeytype-tui --activity
+monkeytype-tui --xp
+monkeytype-tui --weak-spots
+monkeytype-tui --replay RESULT_ID
+monkeytype-tui --result RESULT_ID
+monkeytype-tui --result-tag daily,practice
+monkeytype-tui --config config.json
+monkeytype-tui --no-config
+monkeytype-tui --save-config
 monkeytype-tui --show-config
 monkeytype-tui --export-config config.json
+monkeytype-tui --import-config config.json
+monkeytype-tui --custom-text-file text.txt
+monkeytype-tui --save-custom-text warmup --custom-text "one two"
+monkeytype-tui --list-custom-texts
+monkeytype-tui --favorite-quotes
+monkeytype-tui --favorite-quote 12
+monkeytype-tui --self-test
 ```
 
-The interactive TUI opens to a main menu. Press `enter` or `t` to start a
-typing test, `s` for stats, `F1` for help, `F2` for settings, and `Ctrl-K` for
-the command palette. From a result, `c` continues with new content and
-`enter`/`tab` redoes the same content.
+Install after publish:
+
+```sh
+npm i -g @monkeytype/tui
+```
+
+Run from this repo:
+
+```sh
+pnpm build-tui
+node apps/tui/dist/cli.js --help
+```
+
+## Interactive UI
+
+The app opens to the main menu.
+
+Common keys:
+
+- `enter` or `t`: start test
+- `s`: stats
+- `g`: settings
+- `h` or `F1`: help
+- `k` or `Ctrl-K`: command palette
+- `m`: main menu
+- `c`: continue from result
+- `enter` or `tab`: redo from result
+- `esc` or `Ctrl-C`: quit/back
+
+Settings keys:
+
+- `w`, `t`, `o`: words, time, quote modes
+- `p`: punctuation
+- `n`: numbers
+- `+` and `-`: adjust current test length
+
+Supported modes:
+
+- words
+- time
+- quote
+- custom text
+- zen
 
 ## Scope
 
-The TUI is local-only. It does not use accounts, Firebase, the backend API,
-leaderboards, ads, analytics, or a browser. Results, personal bests, tags, XP,
-streaks, activity, replays, favorite quotes, custom texts, and config stay on
-the local machine.
+The package is local-only. It has no accounts, cloud sync, public leaderboards,
+ads, analytics, web UI, or runtime network requirement.
 
-Primary platforms:
+It stores config and result data on the local machine.
 
-- macOS Apple Silicon
-- macOS Intel, best effort
-- Linux x64
-- Linux arm64, best effort
-- Windows Terminal through WSL, best effort
-
-The terminal should support UTF-8 and ANSI escapes. Truecolor is preferred, but
-`--color-mode 256` and `--color-mode none` are supported.
-
-Known limitations:
-
-- IME composition preview and terminal bidi rendering are terminal-dependent.
-- `--color-mode none` disables color escapes, but full-screen rendering still
-  uses basic terminal control escapes.
-- Very fast pasted tests are marked too short for saved PB/XP purposes.
-
-## Data
+## Data Paths
 
 Config defaults:
 
@@ -75,25 +102,47 @@ Result data defaults:
 - macOS: `~/Library/Application Support/monkeytype-tui`
 - Windows: `%APPDATA%\monkeytype-tui`
 
+Results are stored in `monkeytype-tui.sqlite` in that directory. SQLite may also
+create `monkeytype-tui.sqlite-wal` and `monkeytype-tui.sqlite-shm`.
+
 Overrides:
 
 - `MONKEYTYPE_TUI_CONFIG=/path/to/config.json`
 - `MONKEYTYPE_TUI_DATA_DIR=/path/to/data-dir`
-- `MONKEYTYPE_TUI_ASSETS_DIR=/path/to/packaged-assets`
+- `MONKEYTYPE_TUI_ASSETS_DIR=/path/to/assets`
 
-## Maintainer Release
+## Assets
 
-First release target is npm. Homebrew follows after the npm package settles.
+Packaged installs load assets from `dist/assets`.
+
+Source runs fall back to `packages/terminal-assets/assets`.
+
+Asset layout:
+
+- `languages/*.json`
+- `quotes/*.json`
+- `themes.json`
+
+`MONKEYTYPE_TUI_ASSETS_DIR` must point at a directory with that layout.
+
+## Release
 
 Before publishing:
 
 ```sh
-npm run check-tui
-npm run smoke-tui
-npm run smoke-tui-package
-npm run release-tui-dry
+pnpm check-tui
+pnpm smoke-tui
+pnpm smoke-tui-package
+pnpm format-check
+pnpm release-tui-dry
+```
+
+Publish:
+
+```sh
+pnpm release-tui
 ```
 
 `smoke-tui-package` packs the npm tarball, installs it into a temporary global
-prefix, then runs installed `monkeytype-tui` from outside the repo to verify the
-bin, assets, config, quote loading, and npm publish dry-run metadata.
+prefix, runs the installed command from outside the repo, verifies packaged
+asset loading, and runs `npm publish --dry-run`.
