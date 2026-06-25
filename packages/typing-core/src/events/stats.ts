@@ -73,7 +73,71 @@ export function calculateAccuracy(log: EventLog, final = false): number {
   return roundTo2((correct / events.length) * 100);
 }
 
-export function buildChartData(log: EventLog, startedAt: number): ChartData {
+export function buildChartData(input: {
+  log: EventLog;
+  startedAt: number;
+  endedAt: number;
+  targetText: string;
+}): ChartData {
+  const events = inputEvents(input.log);
+  if (events.length === 0) return { wpm: [], raw: [], errors: [] };
+
+  const elapsedSeconds = Math.max((input.endedAt - input.startedAt) / 1000, 0);
+  const boundaries = chartBoundaries(elapsedSeconds);
+  const wpm: number[] = [];
+  const raw: number[] = [];
+  const errors: number[] = [];
+
+  let previousBoundary: number | null = null;
+  for (const elapsed of boundaries) {
+    const boundary = input.startedAt + elapsed * 1000;
+    const inputText = inputValueAt(input.log, boundary);
+    const breakdown = calculateCharBreakdown(input.targetText, inputText, true);
+    const rawCount =
+      breakdown.allCorrect + breakdown.incorrect + breakdown.extra;
+
+    wpm.push(calculateWpm(breakdown.correct, elapsed));
+    raw.push(calculateWpm(rawCount, elapsed));
+    errors.push(
+      events.filter(
+        (event) =>
+          event.at <= boundary &&
+          (previousBoundary === null || event.at > previousBoundary) &&
+          !event.correct,
+      ).length,
+    );
+    previousBoundary = boundary;
+  }
+
+  return { wpm, raw, errors };
+}
+
+function chartBoundaries(durationSeconds: number): number[] {
+  if (durationSeconds <= 0) return [1];
+  const wholeSeconds = Math.floor(durationSeconds);
+  const boundaries = Array.from(
+    { length: wholeSeconds },
+    (_, index) => index + 1,
+  );
+  if (durationSeconds > wholeSeconds) {
+    boundaries.push(durationSeconds);
+  }
+  return boundaries.length > 0 ? boundaries : [durationSeconds];
+}
+
+function inputValueAt(log: EventLog, boundary: number): string {
+  let value = "";
+  for (const event of log) {
+    if (event.at > boundary) break;
+    if ("inputValue" in event) value = event.inputValue;
+  }
+  return value;
+}
+
+export function buildKeyEventChartData(
+  log: EventLog,
+  startedAt: number,
+): ChartData {
   const events = inputEvents(log);
   if (events.length === 0) return { wpm: [], raw: [], errors: [] };
 

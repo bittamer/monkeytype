@@ -36,22 +36,23 @@ export function buildResult(input: {
   const invalidReason =
     input.invalidReason ??
     (rawCount > 0 && durationSeconds < 1 ? "tooShort" : null);
+  const chartData = buildChartData({
+    log: input.eventLog,
+    startedAt: input.startedAt,
+    endedAt: input.endedAt,
+    targetText: input.targetText,
+  });
+
   return {
     wpm: calculateWpm(charStats.correct, durationSeconds),
     rawWpm: calculateWpm(rawCount, durationSeconds),
     accuracy: calculateAccuracy(input.eventLog, true),
-    consistency: consistencyFromChart(
-      buildChartData(input.eventLog, input.startedAt).wpm,
-    ),
+    consistency: consistencyFromChart(chartData.wpm),
     keyConsistency: null,
     durationSeconds: roundTo2(durationSeconds),
     charStats,
-    charTotal:
-      charStats.correct +
-      charStats.incorrect +
-      charStats.extra +
-      charStats.missed,
-    chartData: buildChartData(input.eventLog, input.startedAt),
+    charTotal: charBreakdown.allCorrect + charStats.incorrect + charStats.extra,
+    chartData,
     mode: input.config.mode,
     mode2: input.config.mode2,
     language: input.config.language,

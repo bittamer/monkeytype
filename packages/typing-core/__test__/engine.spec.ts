@@ -54,6 +54,52 @@ describe("TypingEngine", () => {
     });
   });
 
+  it("calculates WPM from correctly typed words, not correct key positions", () => {
+    const engine = new TypingEngine({
+      words: ["abc", "de"],
+      config: { mode: "words", mode2: 2 },
+    });
+
+    engine.insertText("axc ", 1_000);
+    engine.insertText("de", 7_000);
+
+    expect(engine.getState().result).toMatchObject({
+      wpm: 4,
+      rawWpm: 12,
+      charStats: {
+        correct: 2,
+        incorrect: 1,
+        extra: 0,
+        missed: 0,
+      },
+      charTotal: 6,
+      chartData: {
+        wpm: [0, 0, 0, 0, 0, 4],
+        raw: [48, 24, 16, 12, 9.6, 12],
+        errors: [1, 0, 0, 0, 0, 0],
+      },
+    });
+  });
+
+  it("keeps time-mode WPM history decreasing while idle", () => {
+    const engine = new TypingEngine({
+      words: ["one", "two", "three"],
+      config: { mode: "time", mode2: 5 },
+    });
+
+    engine.insertText("one", 0);
+    engine.tick(5_000);
+
+    expect(engine.getState().result).toMatchObject({
+      wpm: 7.2,
+      rawWpm: 7.2,
+      chartData: {
+        wpm: [36, 18, 12, 9, 7.2],
+        raw: [36, 18, 12, 9, 7.2],
+      },
+    });
+  });
+
   it("supports grapheme delete and word delete before finish", () => {
     const engine = new TypingEngine({
       words: ["caféx", "next"],
