@@ -169,35 +169,61 @@ function correctWordChars(
   inputText: string,
   partialCurrentWordCounts: boolean,
 ): number {
-  const targetWords = targetText.normalize("NFC").split(" ");
-  const inputWords = inputText.normalize("NFC").split(" ");
+  const target = graphemes(targetText.normalize("NFC"));
+  const input = graphemes(inputText.normalize("NFC"));
   let correct = 0;
 
-  for (let index = 0; index < targetWords.length; index++) {
-    const targetWord = targetWords[index];
-    const inputWord = inputWords[index];
-    if (targetWord === undefined || inputWord === undefined) continue;
+  for (const segment of targetWordSegments(target)) {
+    const targetSegment = target.slice(segment.start, segment.end);
+    const inputSegment = input.slice(segment.start, segment.end);
 
-    const hasSeparatorAfter = index < inputWords.length - 1;
-    const isLastTargetWord = index === targetWords.length - 1;
-    if (inputWord === targetWord) {
-      correct += graphemes(targetWord).length;
-      if (!isLastTargetWord && hasSeparatorAfter) correct++;
+    if (input.length >= segment.end) {
+      if (segmentsEqual(inputSegment, targetSegment)) {
+        correct += targetSegment.length;
+      }
       continue;
     }
 
-    const isCurrentInputWord = index === inputWords.length - 1;
-    if (partialCurrentWordCounts && isCurrentInputWord) {
-      correct += matchingPrefixChars(targetWord, inputWord);
+    if (partialCurrentWordCounts && input.length > segment.start) {
+      correct += matchingPrefixChars(targetSegment, input.slice(segment.start));
     }
+    break;
   }
 
   return correct;
 }
 
-function matchingPrefixChars(targetWord: string, inputWord: string): number {
-  const target = graphemes(targetWord);
-  const input = graphemes(inputWord);
+function targetWordSegments(
+  target: readonly string[],
+): { start: number; end: number }[] {
+  const segments: { start: number; end: number }[] = [];
+  let start = 0;
+  for (let index = 0; index < target.length; index++) {
+    if (!isWordSeparator(target[index] as string)) continue;
+    segments.push({ start, end: index + 1 });
+    start = index + 1;
+  }
+  if (start < target.length) {
+    segments.push({ start, end: target.length });
+  }
+  return segments;
+}
+
+function isWordSeparator(part: string): boolean {
+  return /^\s$/u.test(part);
+}
+
+function segmentsEqual(left: readonly string[], right: readonly string[]) {
+  return (
+    left.length === right.length &&
+    left.every((part, index) => part === right[index])
+  );
+}
+
+function matchingPrefixChars(
+  target: readonly string[],
+  input: readonly string[],
+): number {
   let correct = 0;
   for (let index = 0; index < Math.min(target.length, input.length); index++) {
     if (target[index] !== input[index]) break;

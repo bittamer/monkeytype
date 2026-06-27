@@ -81,6 +81,33 @@ describe("TypingEngine", () => {
     });
   });
 
+  it("does not let one separator typo discard all later correct words", () => {
+    const target = "the quick brown fox jumps";
+    const engine = new TypingEngine({
+      generated: {
+        source: "quote",
+        words: target.split(" "),
+        targetText: target,
+      },
+      config: { mode: "quote", mode2: 1 },
+    });
+
+    engine.insertText("t", 1_000);
+    engine.insertText("he quick brownXfox jumps", 13_000);
+
+    expect(engine.getState().result).toMatchObject({
+      wpm: 19,
+      rawWpm: 25,
+      accuracy: 96,
+      charStats: {
+        correct: 19,
+        incorrect: 1,
+        extra: 0,
+        missed: 0,
+      },
+    });
+  });
+
   it("keeps time-mode WPM history decreasing while idle", () => {
     const engine = new TypingEngine({
       words: ["one", "two", "three"],
