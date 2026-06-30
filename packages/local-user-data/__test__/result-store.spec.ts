@@ -404,6 +404,15 @@ describe("result store", () => {
         .searchResults({ sort: "wpmDesc", limit: 2, offset: 1 })
         .map((saved) => saved.result.wpm),
     ).toEqual([80, 70]);
+    expect(store.listStatsResults().map((saved) => saved.id)).toEqual([
+      "result-1",
+      "result-2",
+      "result-3",
+      "result-4",
+    ]);
+    expect(
+      store.listStatsResults({ tag: "daily" }).map((saved) => saved.id),
+    ).toEqual(["result-1", "result-2", "result-4"]);
 
     expect(store.getAggregateStats()).toMatchObject({
       count: 4,
@@ -451,6 +460,25 @@ describe("result store", () => {
         averageWpm: 80,
       },
     ]);
+
+    store.close();
+  });
+
+  it("lists all stats results without the history pagination cap", async () => {
+    const store = await openResultStore({
+      databasePath: await tempDb(),
+      now: fixedDates(),
+      id: sequenceIds(),
+    });
+
+    for (let index = 0; index < 505; index++) {
+      store.saveResult(result({ wpm: 40 + (index % 80) }));
+    }
+
+    expect(store.searchResults({ limit: 1000 })).toHaveLength(500);
+    expect(store.listStatsResults()).toHaveLength(505);
+    expect(store.listStatsResults().at(0)?.id).toBe("result-1");
+    expect(store.listStatsResults().at(-1)?.id).toBe("result-505");
 
     store.close();
   });

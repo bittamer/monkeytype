@@ -43,6 +43,7 @@ export function renderApp(state: TuiAppState, options: RenderOptions): string {
         state.stats,
         state.lastResult ?? snapshot.result,
         state.statsChartMode,
+        state.statsTab,
         state.config,
         options,
       );

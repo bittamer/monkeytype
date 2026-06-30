@@ -378,6 +378,24 @@ describe("TUI app state", () => {
     expect(
       stripAnsi(renderApp(state, { columns: 80, color: false })),
     ).toContain("mode average");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "2", now: 3 });
+    expect(state.statsTab).toBe("trends");
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("trend summary");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "7", now: 4 });
+    expect(state.statsTab).toBe("compare");
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("language");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "l", now: 5 });
+    expect(state.statsTab).toBe("overview");
+
+    await dispatchTerminalEvent(state, { type: "move", delta: -1, now: 6 });
+    expect(state.statsTab).toBe("compare");
   });
 
   it("renders dashboard stats, empty states and actions", () => {
@@ -1106,6 +1124,19 @@ function statsSnapshot(totalTests: number): TuiStatsSnapshot {
       bestStreak: 2,
       lastActivityDay: "2026-06-23",
     },
+    aggregate: {
+      count: totalTests,
+      averageWpm: 65,
+      medianWpm: 65,
+      p95Wpm: 70,
+      bestWpm: 70,
+      averageRawWpm: 67,
+      averageAccuracy: 98,
+      medianAccuracy: 98,
+      averageConsistency: 90,
+      totalSeconds: 90,
+      totalChars: 406,
+    },
     recentResults: [
       {
         id: "recent-1",
@@ -1116,6 +1147,19 @@ function statsSnapshot(totalTests: number): TuiStatsSnapshot {
         terminalColumns: null,
         terminalRows: null,
         tags: [],
+        xp: 40,
+      },
+    ],
+    historyResults: [
+      {
+        id: "recent-1",
+        createdAt: "2026-06-23T00:00:00.000Z",
+        result: result(),
+        isPb: true,
+        terminal: null,
+        terminalColumns: null,
+        terminalRows: null,
+        tags: ["daily"],
         xp: 40,
       },
     ],
@@ -1151,6 +1195,11 @@ function statsSnapshot(totalTests: number): TuiStatsSnapshot {
         rawWpm: 72,
       },
     ],
+    wpmDistribution: [
+      { label: "60-69", min: 60, max: 70, count: 1 },
+      { label: "70-79", min: 70, max: 80, count: 1 },
+    ],
+    tagSummaries: [tagSummary("daily", 1)],
     storagePath: "/tmp/monkeytype-tui.sqlite",
   };
 }
@@ -1173,10 +1222,13 @@ function emptyStatsSnapshot(): TuiStatsSnapshot {
       lastActivityDay: null,
     },
     recentResults: [],
+    historyResults: [],
     personalBests: [],
     activityDays: [],
     weakWords: [],
     wpmHistory: [],
+    wpmDistribution: [],
+    tagSummaries: [],
   };
 }
 
@@ -1184,19 +1236,21 @@ function manyResultsStatsSnapshot(): TuiStatsSnapshot {
   const snapshot = statsSnapshot(6);
   const first = snapshot
     .recentResults[0] as TuiStatsSnapshot["recentResults"][0];
+  const recentResults = Array.from({ length: 6 }, (_, index) => ({
+    ...first,
+    id: `recent-${index}`,
+    createdAt: `2026-06-23T00:0${index}:00.000Z`,
+    result: {
+      ...result(),
+      wpm: 60 + index,
+      rawWpm: 62 + index,
+    },
+    tags: index % 2 === 0 ? ["daily"] : [],
+  }));
   return {
     ...snapshot,
-    recentResults: Array.from({ length: 6 }, (_, index) => ({
-      ...first,
-      id: `recent-${index}`,
-      createdAt: `2026-06-23T00:0${index}:00.000Z`,
-      result: {
-        ...result(),
-        wpm: 60 + index,
-        rawWpm: 62 + index,
-      },
-      tags: index % 2 === 0 ? ["daily"] : [],
-    })),
+    recentResults,
+    historyResults: recentResults,
   };
 }
 

@@ -7,6 +7,7 @@ import {
 } from "@monkeytype/typing-core";
 import type {
   ActivityDay,
+  AggregateStats,
   LocalStats,
   PersonalBest,
   ResultFilter,
@@ -15,6 +16,7 @@ import type {
   SavedResult,
   TagSummary,
   WeakWord,
+  WpmDistributionBucket,
   WpmHistoryPoint,
 } from "@monkeytype/local-user-data";
 import {
@@ -70,18 +72,31 @@ export type TuiAppState = {
   historyStore?: TuiHistoryStore;
   tagStore?: TuiTagStore;
   statsChartMode: TuiStatsChartMode;
+  statsTab: TuiStatsTab;
 };
 
 export type TuiEngineOptionsReason = "continue" | "config";
 export type TuiStatsChartMode = "both" | "raw" | "average";
+export type TuiStatsTab =
+  | "overview"
+  | "trends"
+  | "distribution"
+  | "accuracy"
+  | "weak"
+  | "calendar"
+  | "compare";
 
 export type TuiStatsSnapshot = {
   local: LocalStats;
+  aggregate: AggregateStats;
   recentResults: SavedResult[];
+  historyResults: SavedResult[];
   personalBests: PersonalBest[];
   activityDays: ActivityDay[];
   weakWords: WeakWord[];
   wpmHistory: WpmHistoryPoint[];
+  wpmDistribution: WpmDistributionBucket[];
+  tagSummaries: TagSummary[];
   storagePath: string | null;
 };
 
@@ -180,6 +195,7 @@ export function createAppState(
     historyStore: options.historyStore,
     tagStore: options.tagStore,
     statsChartMode: "both",
+    statsTab: "overview",
   };
 }
 
@@ -466,6 +482,9 @@ async function dispatchStatsEvent(
     case "insert":
       if (event.text.toLowerCase() === "q") return true;
       return await applyStatsKey(state, event.text, event.now);
+    case "move":
+      moveStatsTab(state, event.delta);
+      return false;
     case "openHelp":
       openOverlay(state, "help");
       return false;
@@ -1392,9 +1411,26 @@ async function applyStatsKey(
   text: string,
   now: number,
 ): Promise<boolean> {
-  switch (text.toLowerCase()) {
+  const key = text.toLowerCase();
+  const directTab = statsTabForKey(key);
+  if (directTab !== null) {
+    state.statsTab = directTab;
+    return false;
+  }
+
+  switch (key) {
     case "a":
       state.statsChartMode = nextStatsChartMode(state.statsChartMode);
+      return false;
+    case "h":
+    case "p":
+    case "[":
+      moveStatsTab(state, -1);
+      return false;
+    case "l":
+    case "n":
+    case "]":
+      moveStatsTab(state, 1);
       return false;
     case "t":
       await startTest(state, now);
@@ -1410,6 +1446,30 @@ async function applyStatsKey(
     default:
       return false;
   }
+}
+
+const STATS_TABS: readonly TuiStatsTab[] = [
+  "overview",
+  "trends",
+  "distribution",
+  "accuracy",
+  "weak",
+  "calendar",
+  "compare",
+];
+
+function statsTabForKey(key: string): TuiStatsTab | null {
+  const index = Number.parseInt(key, 10) - 1;
+  if (!Number.isInteger(index)) return null;
+  return STATS_TABS[index] ?? null;
+}
+
+function moveStatsTab(state: TuiAppState, delta: number): void {
+  const current = STATS_TABS.indexOf(state.statsTab);
+  const next =
+    (current + delta + STATS_TABS.length * Math.ceil(Math.abs(delta) + 1)) %
+    STATS_TABS.length;
+  state.statsTab = STATS_TABS[next] ?? "overview";
 }
 
 function nextStatsChartMode(mode: TuiStatsChartMode): TuiStatsChartMode {

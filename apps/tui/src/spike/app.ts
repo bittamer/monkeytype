@@ -428,11 +428,15 @@ function loadStatsSnapshot(
   try {
     return {
       local: store.getLocalStats(),
+      aggregate: store.getAggregateStats(),
       recentResults: store.listResults({ limit: 4 }),
+      historyResults: store.listStatsResults(),
       personalBests: store.listPersonalBests(),
-      activityDays: store.listActivityDays(3),
-      weakWords: store.getWeakWords(5),
+      activityDays: store.listActivityDays(84),
+      weakWords: store.getWeakWords(10),
       wpmHistory: store.listWpmHistory(),
+      wpmDistribution: store.getWpmDistribution({}, 10),
+      tagSummaries: store.getTagSummaries(),
       storagePath,
     };
   } catch {

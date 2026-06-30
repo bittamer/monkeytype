@@ -269,6 +269,10 @@ export class ResultStore {
     return assertNumber(row["result_count"]);
   }
 
+  public listStatsResults(filter: ResultFilter = {}): SavedResult[] {
+    return selectSavedResults(this.db, filter, "oldest");
+  }
+
   public getResult(id: string): SavedResult | null {
     const row = this.db
       .prepare(
