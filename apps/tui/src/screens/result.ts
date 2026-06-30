@@ -6,9 +6,15 @@ import type { RenderOptions } from "./types.js";
 
 export type ResultRenderOptions = RenderOptions;
 
+export type ResultScreenState = {
+  tagsAvailable?: boolean;
+  tagStatus?: string | null;
+};
+
 export function renderResultScreen(
   snapshot: EngineSnapshot,
   options: ResultRenderOptions,
+  state: ResultScreenState = {},
 ): string {
   const result = snapshot.result;
   const lines =
@@ -20,10 +26,24 @@ export function renderResultScreen(
           "",
           ...resultLines(snapshot, options),
           "",
-          "c continue  enter/tab redo  s stats  m menu  esc/ctrl+c quit",
+          ...(state.tagStatus === null || state.tagStatus === undefined
+            ? []
+            : [colorize(state.tagStatus, "sub", options), ""]),
+          resultFooter(state.tagsAvailable === true),
         ];
 
   return renderScreen(lines, options);
+}
+
+function resultFooter(tagsAvailable: boolean): string {
+  return [
+    "c continue",
+    "enter/tab redo",
+    "s stats",
+    ...(tagsAvailable ? ["# tags"] : []),
+    "m menu",
+    "esc/ctrl+c quit",
+  ].join("  ");
 }
 
 function resultLines(

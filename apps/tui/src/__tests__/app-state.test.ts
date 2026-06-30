@@ -3,7 +3,7 @@ import {
   type TypingEngineOptions,
   type TypingResult,
 } from "@monkeytype/typing-core";
-import type { SavedResult } from "@monkeytype/local-user-data";
+import type { SavedResult, TagSummary } from "@monkeytype/local-user-data";
 import { describe, expect, it } from "vitest";
 import { defaultTuiConfig, type TuiConfig } from "../config.js";
 import {
@@ -12,6 +12,7 @@ import {
   moveDashboardRecentCursor,
   tickAppState,
   type TuiHistoryStore,
+  type TuiTagStore,
   type TuiStatsSnapshot,
 } from "../state/app-state.js";
 import { stripAnsi } from "../spike/ansi.js";
@@ -157,7 +158,7 @@ describe("TUI app state", () => {
     expect(state.config.words).toBe(8);
     expect(state.engine.getState().config.mode2).toBe(8);
 
-    await dispatchTerminalEvent(state, { type: "quit", now: 3_000 });
+    await dispatchTerminalEvent(state, { type: "cancel", now: 3_000 });
     expect(state.screen).toBe("dashboard");
   });
 
@@ -427,7 +428,7 @@ describe("TUI app state", () => {
     expect(state.screen).toBe("settings");
     await dispatchTerminalEvent(state, { type: "openHelp", now: 1 });
     expect(state.screen).toBe("help");
-    await dispatchTerminalEvent(state, { type: "quit", now: 2 });
+    await dispatchTerminalEvent(state, { type: "cancel", now: 2 });
     expect(state.screen).toBe("settings");
     await dispatchTerminalEvent(state, { type: "submit", now: 3 });
     expect(state.screen).toBe("dashboard");
@@ -560,7 +561,7 @@ describe("TUI app state", () => {
         .every((line) => cellWidth(line) <= 30),
     ).toBe(true);
 
-    await dispatchTerminalEvent(state, { type: "quit", now: 7 });
+    await dispatchTerminalEvent(state, { type: "cancel", now: 7 });
     expect(state.screen).toBe("history");
     await dispatchTerminalEvent(state, { type: "insert", text: "d", now: 8 });
     expect(state.history.pendingDeleteId).toBe("result-a");
@@ -568,7 +569,7 @@ describe("TUI app state", () => {
     expect(state.history.list.cursor).toBe(0);
     await dispatchTerminalEvent(state, { type: "submit", now: 8 });
     expect(state.screen).toBe("history");
-    await dispatchTerminalEvent(state, { type: "quit", now: 9 });
+    await dispatchTerminalEvent(state, { type: "cancel", now: 9 });
     expect(state.history.pendingDeleteId).toBeNull();
     expect(state.history.status).toBe("delete cancelled");
 
@@ -625,7 +626,7 @@ describe("TUI app state", () => {
     ).toBe(false);
     expect(state.history.filterText).toBe("q");
 
-    await dispatchTerminalEvent(state, { type: "quit", now: 3 });
+    await dispatchTerminalEvent(state, { type: "cancel", now: 3 });
     expect(state.history.inputMode).toBe("none");
     expect(state.history.filterText).toBe("");
     expect(state.history.appliedFilterText).toBe("");
@@ -635,6 +636,247 @@ describe("TUI app state", () => {
     expect(
       await dispatchTerminalEvent(state, { type: "insert", text: "q", now: 4 }),
     ).toBe(true);
+  });
+
+  it("opens tags, moves to history filtered by selected tag and edits defaults", async () => {
+    const summaries = [tagSummary("Daily", 2), tagSummary("Warmup", 1)];
+    let lastSearch: unknown = null;
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      { ...defaultTuiConfig, defaultResultTags: ["Daily"] },
+      {
+        historyStore: {
+          ...historyStore([]),
+          search: (options) => {
+            lastSearch = options;
+            return { results: [], totalCount: 0 };
+          },
+        },
+        tagStore: tagStore([], summaries),
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "#", now: 0 });
+    expect(state.screen).toBe("tags");
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("#Daily");
+
+    await dispatchTerminalEvent(state, { type: "submit", now: 1 });
+    expect(state.screen).toBe("history");
+    expect(lastSearch).toMatchObject({ tags: ["Daily"] });
+
+    await dispatchTerminalEvent(state, { type: "cancel", now: 2 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "n", now: 3 });
+    await dispatchTerminalEvent(state, {
+      type: "deleteBackward",
+      granularity: "word",
+      now: 4,
+    });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "Daily Focus",
+      now: 5,
+    });
+    await dispatchTerminalEvent(state, { type: "submit", now: 6 });
+    expect(state.config.defaultResultTags).toEqual(["Daily", "Focus"]);
+  });
+
+  it("opens history for selected tags with quoted editable filter text", async () => {
+    const summaries = [tagSummary("Space Tag", 1)];
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      {
+        historyStore: historyStore([]),
+        tagStore: tagStore([], summaries),
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "#", now: 0 });
+    await dispatchTerminalEvent(state, { type: "submit", now: 1 });
+
+    expect(state.screen).toBe("history");
+    expect(state.history.appliedFilterText).toBe('tag:"Space Tag"');
+    expect(state.history.filter).toMatchObject({ tags: ["Space Tag"] });
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "/", now: 2 });
+    await dispatchTerminalEvent(state, { type: "submit", now: 3 });
+    expect(state.history.filter).toMatchObject({ tags: ["Space Tag"] });
+  });
+
+  it("renames, deletes and edits result tags", async () => {
+    const saved = savedResult("result-a", 70, ["Daily"]);
+    const calls: string[] = [];
+    const results = [saved];
+    const summaries = [tagSummary("Daily", 1)];
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      {
+        historyStore: historyStore(results),
+        tagStore: {
+          ...tagStore(results, summaries),
+          setResultTags: (id, tags) => {
+            calls.push(`set:${id}:${tags.join(",")}`);
+            const target = results.find((result) => result.id === id);
+            if (target !== undefined) target.tags = tags;
+            return tags;
+          },
+          renameTag: (oldName, newName) => {
+            calls.push(`rename:${oldName}:${newName}`);
+            summaries[0] = tagSummary(newName, 1);
+          },
+          deleteTag: (name) => {
+            calls.push(`delete:${name}`);
+            summaries.length = 0;
+          },
+        },
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "h", now: 0 });
+    await dispatchTerminalEvent(state, { type: "submit", now: 1 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "#", now: 2 });
+    expect(state.screen).toBe("tagEditor");
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: " Focus q",
+      now: 3,
+    });
+    await dispatchTerminalEvent(state, { type: "submit", now: 4 });
+    expect(calls).toContain("set:result-a:Daily,Focus,q");
+    expect(results[0]?.tags).toEqual(["Daily", "Focus", "q"]);
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "m", now: 5 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "#", now: 6 });
+    expect(state.screen).toBe("tags");
+    await dispatchTerminalEvent(state, { type: "insert", text: "r", now: 7 });
+    await dispatchTerminalEvent(state, {
+      type: "deleteBackward",
+      granularity: "word",
+      now: 8,
+    });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "Renamed",
+      now: 9,
+    });
+    await dispatchTerminalEvent(state, { type: "submit", now: 10 });
+    expect(calls).toContain("rename:Daily:Renamed");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "d", now: 11 });
+    await dispatchTerminalEvent(state, { type: "cancel", now: 12 });
+    expect(state.tags.pendingDeleteTag).toBeNull();
+    await dispatchTerminalEvent(state, { type: "insert", text: "d", now: 13 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "y", now: 14 });
+    expect(calls).toContain("delete:Renamed");
+  });
+
+  it("keeps delimiter tags lossless when opening and saving the tag editor", async () => {
+    const saved = savedResult("result-a", 70, ["needs,escape"]);
+    const calls: string[] = [];
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      {
+        historyStore: historyStore([saved]),
+        tagStore: {
+          ...tagStore([saved], [tagSummary("needs,escape", 1)]),
+          setResultTags: (id, tags) => {
+            calls.push(`set:${id}:${tags.join("|")}`);
+            return tags;
+          },
+        },
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "h", now: 0 });
+    await dispatchTerminalEvent(state, { type: "submit", now: 1 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "#", now: 2 });
+
+    expect(state.screen).toBe("tagEditor");
+    expect(state.tags.draft).toBe('["needs,escape"]');
+    await dispatchTerminalEvent(state, { type: "submit", now: 3 });
+
+    expect(calls).toEqual(["set:result-a:needs,escape"]);
+  });
+
+  it("exits globally with ctrl+c while escape only cancels tag input", async () => {
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      { tagStore: tagStore([], [tagSummary("Daily", 1)]) },
+    );
+    await dispatchTerminalEvent(state, { type: "insert", text: "#", now: 0 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "n", now: 1 });
+    expect(state.tags.inputMode).toBe("defaultTags");
+    expect(await dispatchTerminalEvent(state, { type: "quit", now: 2 })).toBe(
+      true,
+    );
+
+    const cancelState = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      { tagStore: tagStore([], [tagSummary("Daily", 1)]) },
+    );
+    await dispatchTerminalEvent(cancelState, {
+      type: "insert",
+      text: "#",
+      now: 3,
+    });
+    await dispatchTerminalEvent(cancelState, {
+      type: "insert",
+      text: "n",
+      now: 4,
+    });
+    expect(
+      await dispatchTerminalEvent(cancelState, { type: "cancel", now: 5 }),
+    ).toBe(false);
+    expect(cancelState.tags.inputMode).toBe("none");
+    expect(cancelState.screen).toBe("tags");
+  });
+
+  it("keeps tag-screen status off result screen except direct result status", async () => {
+    const state = createAppState({
+      words: ["done"],
+      config: { mode: "words", mode2: 1 },
+    });
+
+    state.tags = { ...state.tags, status: "stale tag message" };
+    await dispatchTerminalEvent(state, { type: "submit", now: 0 });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "done",
+      now: 1,
+    });
+
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).not.toContain("stale tag message");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "#", now: 2 });
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("no saved result to tag");
   });
 });
 
@@ -973,6 +1215,41 @@ function historyStore(results: SavedResult[]): TuiHistoryStore {
       path: `/tmp/${id}.json`,
       bytes: 1,
     }),
+  };
+}
+
+function tagStore(
+  results: SavedResult[],
+  summaries: TagSummary[],
+): TuiTagStore {
+  return {
+    listSummaries: () => summaries,
+    getResult: (id) => results.find((saved) => saved.id === id) ?? null,
+    setResultTags: (id, tags) => {
+      const target = results.find((saved) => saved.id === id);
+      if (target !== undefined) target.tags = tags;
+      return tags;
+    },
+    renameTag: (oldName, newName) => {
+      for (const summary of summaries) {
+        if (summary.name === oldName) summary.name = newName;
+      }
+    },
+    deleteTag: (name) => {
+      const index = summaries.findIndex((summary) => summary.name === name);
+      if (index !== -1) summaries.splice(index, 1);
+    },
+  };
+}
+
+function tagSummary(name: string, resultCount: number): TagSummary {
+  return {
+    name,
+    resultCount,
+    averageWpm: 70,
+    bestWpm: 80,
+    averageAccuracy: 98,
+    lastUsedAt: "2026-06-23T00:00:00.000Z",
   };
 }
 

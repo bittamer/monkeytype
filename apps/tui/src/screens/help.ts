@@ -30,6 +30,7 @@ export function renderHelpScreen(
     "  t               typing test from dashboard",
     "  s               stats from dashboard",
     "  h               history from dashboard",
+    "  #               tags from dashboard/result",
     `  ${config.keybindings.settings}  settings`,
     `  ${config.keybindings.commandPalette}  command palette`,
     `  ${config.keybindings.help}  help`,

@@ -10,6 +10,7 @@ export type TerminalInputEvent =
   | { type: "openSettings"; now: number }
   | { type: "openCommandPalette"; now: number }
   | { type: "submit"; now: number }
+  | { type: "cancel"; now: number }
   | { type: "quit"; now: number }
   | { type: "noop"; now: number };
 
@@ -20,7 +21,7 @@ export function normalizeKeypress(
   keybindings: TuiKeybindings = defaultTuiConfig.keybindings,
 ): TerminalInputEvent {
   if (key.ctrl === true && key.name === "c") return { type: "quit", now };
-  if (key.name === "escape") return { type: "quit", now };
+  if (key.name === "escape") return { type: "cancel", now };
   if (matchesBinding(sequence, key, keybindings.help)) {
     return { type: "openHelp", now };
   }

@@ -159,6 +159,7 @@ function footerActions(
       { key: "enter", label: "test" },
       { key: "s", label: "stats" },
       { key: "h", label: "history" },
+      { key: "#", label: "tags" },
       { key: "j/k", label: "recent" },
       { key: "q", label: "quit" },
     ];
@@ -167,6 +168,7 @@ function footerActions(
     { key: "enter", label: "test" },
     { key: "s", label: "stats" },
     { key: "h", label: "history" },
+    { key: "#", label: "tags" },
     { key: "g", label: "settings" },
     { key: "?", label: "help" },
     { key: "ctrl+k", label: "commands" },

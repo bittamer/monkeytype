@@ -30,7 +30,7 @@ export function parseHistoryFilter(input: string): ParsedHistoryFilter {
   const errors: string[] = [];
   let sort: ResultSort | undefined;
 
-  for (const token of input.trim().split(/\s+/u).filter(Boolean)) {
+  for (const token of tokenizeFilter(input)) {
     const parsed = parseToken(token);
     if (parsed === null) {
       tags.push(normalizeTag(token));
@@ -117,8 +117,64 @@ function parseToken(token: string): [string, string] | null {
   if (separator === -1) return null;
   return [
     token.slice(0, separator).trim().toLowerCase(),
-    token.slice(separator + 1).trim(),
+    unquoteTokenValue(token.slice(separator + 1).trim()),
   ];
+}
+
+function tokenizeFilter(input: string): string[] {
+  const tokens: string[] = [];
+  let token = "";
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+
+  for (const char of input.trim()) {
+    if (escaped) {
+      token += char;
+      escaped = false;
+      continue;
+    }
+    if (char === "\\") {
+      token += char;
+      escaped = true;
+      continue;
+    }
+    if (quote !== null) {
+      token += char;
+      if (char === quote) quote = null;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      token += char;
+      quote = char;
+      continue;
+    }
+    if (/\s/u.test(char)) {
+      if (token.length > 0) {
+        tokens.push(token);
+        token = "";
+      }
+      continue;
+    }
+    token += char;
+  }
+
+  if (token.length > 0) tokens.push(token);
+  return tokens;
+}
+
+function unquoteTokenValue(value: string): string {
+  if (value.startsWith('"')) {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return typeof parsed === "string" ? parsed : value;
+    } catch {
+      return value.slice(1, value.endsWith('"') ? -1 : undefined);
+    }
+  }
+  if (value.startsWith("'")) {
+    return value.slice(1, value.endsWith("'") ? -1 : undefined);
+  }
+  return value;
 }
 
 function readNumber(

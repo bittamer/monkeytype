@@ -18,6 +18,7 @@ import {
   type TuiConfig,
   type TuiMode,
 } from "../config.js";
+import { parseTagListInput } from "../tag-list.js";
 import {
   applyTerminalFunboxes,
   normalizeTerminalFunboxes,
@@ -511,14 +512,7 @@ function readColorMode(value: string | undefined): ColorMode {
 }
 
 function readTags(value: string): string[] {
-  return [
-    ...new Set(
-      value
-        .split(",")
-        .map((tag) => tag.trim())
-        .filter(Boolean),
-    ),
-  ];
+  return parseTagListInput(value);
 }
 
 function readFunboxes(value: string): string[] {

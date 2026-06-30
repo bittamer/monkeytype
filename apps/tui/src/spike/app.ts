@@ -40,13 +40,17 @@ import {
 import {
   createAppState,
   dispatchTerminalEvent,
+  openSavedResultTagEditor,
   refreshAppStats,
   refreshHistory,
+  refreshTags,
   tickAppState,
   type TuiAppState,
   type TuiHistoryStore,
+  type TuiTagStore,
   type TuiStatsSnapshot,
 } from "../state/app-state.js";
+import { normalizeTagList } from "../tag-list.js";
 import { renderResultChart } from "../screens/result-chart.js";
 import {
   ansi,
@@ -225,6 +229,7 @@ async function runInteractive(
       }),
     loadStats: () => loadStatsSnapshot(resultStore, dataPaths.databasePath),
     historyStore: createHistoryStore(resultStore, dataPaths.dataDir),
+    tagStore: createTagStore(resultStore),
   });
   let savedResultId: string | null = null;
   let resultSavingDisabled = false;
@@ -253,12 +258,18 @@ async function runInteractive(
         terminalColumns: options.stdout.columns ?? null,
         terminalRows: options.stdout.rows ?? null,
         practiceWords: practiceWordsFromSnapshot(snapshot),
-        tags: options.resultTags,
+        tags: mergeTags(state.config.defaultResultTags, options.resultTags),
         eventLog: snapshot.eventLog,
       });
       savedResultId = saved.id;
+      state.savedResult = saved;
+      state.resultStatus = null;
       refreshAppStats(state);
       refreshHistory(state);
+      refreshTags(state);
+      if (state.config.promptForTagsAfterTest) {
+        openSavedResultTagEditor(state);
+      }
     } catch {
       resultSavingDisabled = true;
     }
@@ -462,6 +473,21 @@ function createHistoryStore(
       return { ok: true, path: exportPath, bytes: Buffer.byteLength(body) };
     },
   };
+}
+
+function createTagStore(store: ResultStore | null): TuiTagStore | undefined {
+  if (store === null) return undefined;
+  return {
+    listSummaries: () => store.getTagSummaries(),
+    getResult: (id) => store.getResult(id),
+    setResultTags: (id, tags) => store.setResultTags(id, tags),
+    renameTag: (oldName, newName) => store.renameTag(oldName, newName),
+    deleteTag: (name) => store.deleteTag(name),
+  };
+}
+
+function mergeTags(...groups: string[][]): string[] {
+  return normalizeTagList(groups.flat());
 }
 
 function safeFilePart(value: string): string {

@@ -118,6 +118,16 @@ describe("Phase 0 terminal helpers", () => {
       type: "openSettings",
       now: 16,
     });
+    expect(normalizeKeypress(undefined, { name: "escape" }, 16)).toEqual({
+      type: "cancel",
+      now: 16,
+    });
+    expect(normalizeKeypress(undefined, { ctrl: true, name: "c" }, 16)).toEqual(
+      {
+        type: "quit",
+        now: 16,
+      },
+    );
     expect(normalizeKeypress(undefined, { ctrl: true, name: "k" }, 17)).toEqual(
       { type: "openCommandPalette", now: 17 },
     );
@@ -284,7 +294,7 @@ describe("TUI asset options", () => {
       historyTags: ["daily", "practice"],
       resultTags: [],
     });
-    expect(parseTuiArgs(["--result-tag", "daily,practice"])).toMatchObject({
+    expect(parseTuiArgs(["--result-tag", "#daily,practice"])).toMatchObject({
       resultTags: ["daily", "practice"],
     });
     expect(parseTuiArgs(["--activity"])).toMatchObject({ activity: true });
@@ -682,6 +692,117 @@ describe("TUI asset options", () => {
     expect(stderr.output()).toBe("");
   });
 
+  it("saves interactive results with default and CLI tags", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
+    const configPath = path.join(dataDir, "config.json");
+    const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
+    process.env["MONKEYTYPE_TUI_DATA_DIR"] = dataDir;
+    await writeFile(
+      configPath,
+      `${JSON.stringify({
+        app: "monkeytype-tui",
+        schemaVersion: 1,
+        config: {
+          ...defaultTuiConfig,
+          mode: "custom",
+          customText: "abc",
+          defaultResultTags: ["Default"],
+        },
+      })}\n`,
+      "utf8",
+    );
+
+    try {
+      let now = 0;
+      await runSpikeTui({
+        argv: [
+          "--config",
+          configPath,
+          "--custom-text",
+          "abc",
+          "--result-tag",
+          "Cli",
+          "--color-mode",
+          "none",
+        ],
+        stdin: createInteractiveInput("\nabcq"),
+        stdout: createInteractiveOutput(),
+        stderr: createBufferedStream(),
+        now: () => {
+          now += 1_000;
+          return now;
+        },
+      });
+
+      const store = await openResultStore();
+      try {
+        expect(store.listResults({ limit: 1 })[0]?.tags.sort()).toEqual([
+          "Cli",
+          "Default",
+        ]);
+      } finally {
+        store.close();
+      }
+    } finally {
+      if (oldDataDir === undefined) {
+        delete process.env["MONKEYTYPE_TUI_DATA_DIR"];
+      } else {
+        process.env["MONKEYTYPE_TUI_DATA_DIR"] = oldDataDir;
+      }
+    }
+  });
+
+  it("prompts for result tags after a saved test when configured", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
+    const configPath = path.join(dataDir, "config.json");
+    const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
+    process.env["MONKEYTYPE_TUI_DATA_DIR"] = dataDir;
+    await writeFile(
+      configPath,
+      `${JSON.stringify({
+        app: "monkeytype-tui",
+        schemaVersion: 1,
+        config: {
+          ...defaultTuiConfig,
+          mode: "custom",
+          customText: "abc",
+          promptForTagsAfterTest: true,
+        },
+      })}\n`,
+      "utf8",
+    );
+    const stdout = createInteractiveOutput();
+
+    try {
+      let now = 0;
+      await runSpikeTui({
+        argv: [
+          "--config",
+          configPath,
+          "--custom-text",
+          "abc",
+          "--color-mode",
+          "none",
+        ],
+        stdin: createInteractiveInput("\nabc\u001bq"),
+        stdout,
+        stderr: createBufferedStream(),
+        now: () => {
+          now += 1_000;
+          return now;
+        },
+      });
+    } finally {
+      if (oldDataDir === undefined) {
+        delete process.env["MONKEYTYPE_TUI_DATA_DIR"];
+      } else {
+        process.env["MONKEYTYPE_TUI_DATA_DIR"] = oldDataDir;
+      }
+    }
+
+    expect(stdout.output()).toContain("Tag Editor");
+  });
+
   it("renders filtered local history and result detail", async () => {
     const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
     const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
@@ -1004,7 +1125,13 @@ function createInteractiveInput(sequence: string): InteractiveInput {
     resume();
     setImmediate(() => {
       for (const key of Array.from(sequence)) {
-        stream.emit("keypress", key, { name: key });
+        if (key === "\n") {
+          stream.emit("keypress", undefined, { name: "return" });
+        } else if (key === "\u001b") {
+          stream.emit("keypress", undefined, { name: "escape" });
+        } else {
+          stream.emit("keypress", key, { name: key });
+        }
       }
     });
     return stream;

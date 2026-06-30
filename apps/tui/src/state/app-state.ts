@@ -13,6 +13,7 @@ import type {
   ResultSearchOptions,
   ResultSort,
   SavedResult,
+  TagSummary,
   WeakWord,
   WpmHistoryPoint,
 } from "@monkeytype/local-user-data";
@@ -23,6 +24,7 @@ import {
   type TuiMode,
 } from "../config.js";
 import type { TerminalInputEvent } from "../spike/input.js";
+import { formatTagListForEdit, parseTagListInput } from "../tag-list.js";
 import { parseHistoryFilter } from "./history-filter.js";
 import {
   moveListCursor,
@@ -40,6 +42,8 @@ export type TuiScreen =
   | "stats"
   | "history"
   | "resultDetail"
+  | "tags"
+  | "tagEditor"
   | "settings"
   | "help"
   | "commandPalette";
@@ -57,10 +61,14 @@ export type TuiAppState = {
   lastResult: TypingResult | null;
   stats: TuiStatsSnapshot | null;
   history: TuiHistoryState;
+  tags: TuiTagState;
+  savedResult: SavedResult | null;
+  resultStatus: string | null;
   contentSeed: number;
   resolveEngineOptions?: TuiEngineOptionsResolver;
   loadStats?: TuiStatsLoader;
   historyStore?: TuiHistoryStore;
+  tagStore?: TuiTagStore;
   statsChartMode: TuiStatsChartMode;
 };
 
@@ -117,6 +125,24 @@ export type TuiHistoryExportResult =
       error: string;
     };
 
+export type TuiTagState = {
+  summaries: TagSummary[];
+  list: ListNavigationState;
+  inputMode: "none" | "resultTags" | "renameTag" | "defaultTags";
+  draft: string;
+  editingResultId: string | null;
+  status: string | null;
+  pendingDeleteTag: string | null;
+};
+
+export type TuiTagStore = {
+  listSummaries: () => TagSummary[];
+  getResult: (id: string) => SavedResult | null;
+  setResultTags: (id: string, tags: string[]) => string[];
+  renameTag: (oldName: string, newName: string) => void;
+  deleteTag: (name: string) => void;
+};
+
 export type TuiEngineOptionsResolver = (
   config: TuiConfig,
   context: { seed: number; reason: TuiEngineOptionsReason },
@@ -129,6 +155,7 @@ export function createAppState(
     resolveEngineOptions?: TuiEngineOptionsResolver;
     loadStats?: TuiStatsLoader;
     historyStore?: TuiHistoryStore;
+    tagStore?: TuiTagStore;
   } = {},
 ): TuiAppState {
   return {
@@ -144,10 +171,14 @@ export function createAppState(
     lastResult: null,
     stats: options.loadStats?.() ?? null,
     history: createHistoryState(),
+    tags: createTagState(),
+    savedResult: null,
+    resultStatus: null,
     contentSeed: 0,
     resolveEngineOptions: options.resolveEngineOptions,
     loadStats: options.loadStats,
     historyStore: options.historyStore,
+    tagStore: options.tagStore,
     statsChartMode: "both",
   };
 }
@@ -156,6 +187,8 @@ export async function dispatchTerminalEvent(
   state: TuiAppState,
   event: TerminalInputEvent,
 ): Promise<boolean> {
+  if (event.type === "quit") return true;
+
   if (isHomeScreen(state.screen)) {
     return await dispatchDashboardEvent(state, event);
   }
@@ -170,6 +203,12 @@ export async function dispatchTerminalEvent(
   }
   if (state.screen === "resultDetail") {
     return await dispatchResultDetailEvent(state, event);
+  }
+  if (state.screen === "tags") {
+    return await dispatchTagsEvent(state, event);
+  }
+  if (state.screen === "tagEditor") {
+    return dispatchTagEditorEvent(state, event);
   }
   if (state.screen === "settings") {
     return await dispatchSettingsEvent(state, event);
@@ -209,7 +248,7 @@ export async function dispatchTerminalEvent(
     case "submit":
       state.engine.finish(event.now);
       break;
-    case "quit":
+    case "cancel":
       return true;
     case "noop":
       break;
@@ -235,6 +274,8 @@ export function restartAppState(state: TuiAppState, now: number): void {
   state.screen = "test";
   state.previousScreen = "test";
   state.navigationStack = [];
+  state.savedResult = null;
+  state.resultStatus = null;
 }
 
 export function refreshAppStats(state: TuiAppState): void {
@@ -299,6 +340,41 @@ export function moveHistoryCursor(state: TuiAppState, delta: number): void {
   };
 }
 
+export function refreshTags(state: TuiAppState): void {
+  if (state.tagStore === undefined) {
+    state.tags = {
+      ...state.tags,
+      summaries: [],
+      list: { cursor: 0, offset: 0 },
+      status: "local tags unavailable",
+    };
+    return;
+  }
+  const summaries = state.tagStore.listSummaries();
+  state.tags = {
+    ...state.tags,
+    summaries,
+    list: moveListCursor(
+      state.tags.list,
+      summaries.length,
+      0,
+      tagViewportSize(),
+    ),
+  };
+}
+
+export function moveTagCursor(state: TuiAppState, delta: number): void {
+  state.tags = {
+    ...state.tags,
+    list: moveListCursor(
+      state.tags.list,
+      state.tags.summaries.length,
+      delta,
+      tagViewportSize(),
+    ),
+  };
+}
+
 export async function continueAppState(
   state: TuiAppState,
   now: number,
@@ -318,6 +394,8 @@ export async function continueAppState(
   state.screen = "test";
   state.previousScreen = "test";
   state.navigationStack = [];
+  state.savedResult = null;
+  state.resultStatus = null;
 }
 
 async function dispatchDashboardEvent(
@@ -342,7 +420,7 @@ async function dispatchDashboardEvent(
     case "openCommandPalette":
       openOverlay(state, "commandPalette");
       return false;
-    case "quit":
+    case "cancel":
       return true;
     default:
       return false;
@@ -369,7 +447,7 @@ async function dispatchResultEvent(
     case "openCommandPalette":
       openOverlay(state, "commandPalette");
       return false;
-    case "quit":
+    case "cancel":
       return true;
     default:
       return false;
@@ -382,7 +460,7 @@ async function dispatchStatsEvent(
 ): Promise<boolean> {
   switch (event.type) {
     case "submit":
-    case "quit":
+    case "cancel":
       goBack(state);
       return false;
     case "insert":
@@ -409,7 +487,7 @@ async function dispatchHistoryEvent(
   if (state.history.inputMode === "filter") {
     return dispatchHistoryFilterInputEvent(state, event);
   }
-  if (event.type === "quit" && state.history.pendingDeleteId !== null) {
+  if (event.type === "cancel" && state.history.pendingDeleteId !== null) {
     cancelHistoryDelete(state);
     return false;
   }
@@ -437,7 +515,7 @@ async function dispatchHistoryEvent(
     case "openCommandPalette":
       openOverlay(state, "commandPalette");
       return false;
-    case "quit":
+    case "cancel":
       goBack(state);
       return false;
     default:
@@ -449,7 +527,7 @@ async function dispatchResultDetailEvent(
   state: TuiAppState,
   event: TerminalInputEvent,
 ): Promise<boolean> {
-  if (event.type === "quit" && state.history.pendingDeleteId !== null) {
+  if (event.type === "cancel" && state.history.pendingDeleteId !== null) {
     cancelHistoryDelete(state);
     return false;
   }
@@ -459,7 +537,7 @@ async function dispatchResultDetailEvent(
 
   switch (event.type) {
     case "submit":
-    case "quit":
+    case "cancel":
       goBack(state);
       return false;
     case "insert":
@@ -476,6 +554,135 @@ async function dispatchResultDetailEvent(
     default:
       return false;
   }
+}
+
+async function dispatchTagsEvent(
+  state: TuiAppState,
+  event: TerminalInputEvent,
+): Promise<boolean> {
+  if (event.type === "cancel" && state.tags.pendingDeleteTag !== null) {
+    cancelTagDelete(state);
+    return false;
+  }
+  if (state.tags.pendingDeleteTag !== null) {
+    return dispatchTagDeleteConfirmEvent(state, event);
+  }
+  if (
+    state.tags.inputMode === "renameTag" ||
+    state.tags.inputMode === "defaultTags"
+  ) {
+    return dispatchTagInputEvent(state, event);
+  }
+
+  switch (event.type) {
+    case "submit":
+      openHistoryForSelectedTag(state);
+      return false;
+    case "move":
+      moveTagCursor(state, event.delta);
+      return false;
+    case "insert":
+      return applyTagsKey(state, event.text);
+    case "openHelp":
+      openOverlay(state, "help");
+      return false;
+    case "openSettings":
+      openOverlay(state, "settings");
+      return false;
+    case "openCommandPalette":
+      openOverlay(state, "commandPalette");
+      return false;
+    case "cancel":
+      goBack(state);
+      return false;
+    default:
+      return false;
+  }
+}
+
+function dispatchTagEditorEvent(
+  state: TuiAppState,
+  event: TerminalInputEvent,
+): boolean {
+  switch (event.type) {
+    case "submit":
+      saveTagEditor(state);
+      return false;
+    case "cancel":
+      cancelTagEditor(state);
+      return false;
+    case "deleteBackward":
+      state.tags = {
+        ...state.tags,
+        draft:
+          event.granularity === "word"
+            ? deleteLastFilterWord(state.tags.draft)
+            : state.tags.draft.slice(0, -1),
+      };
+      return false;
+    case "insert":
+      state.tags = {
+        ...state.tags,
+        draft: `${state.tags.draft}${event.text}`,
+      };
+      return false;
+    default:
+      return false;
+  }
+}
+
+function dispatchTagInputEvent(
+  state: TuiAppState,
+  event: TerminalInputEvent,
+): boolean {
+  switch (event.type) {
+    case "submit":
+      saveTagInput(state);
+      return false;
+    case "cancel":
+      state.tags = {
+        ...state.tags,
+        inputMode: "none",
+        draft: "",
+        status: "cancelled",
+      };
+      return false;
+    case "deleteBackward":
+      state.tags = {
+        ...state.tags,
+        draft:
+          event.granularity === "word"
+            ? deleteLastFilterWord(state.tags.draft)
+            : state.tags.draft.slice(0, -1),
+      };
+      return false;
+    case "insert":
+      state.tags = {
+        ...state.tags,
+        draft: `${state.tags.draft}${event.text}`,
+      };
+      return false;
+    default:
+      return false;
+  }
+}
+
+function dispatchTagDeleteConfirmEvent(
+  state: TuiAppState,
+  event: TerminalInputEvent,
+): boolean {
+  if (event.type !== "insert") return false;
+  const key = event.text.toLowerCase();
+  if (key === "y") {
+    deleteSelectedTag(state);
+    return false;
+  }
+  if (key === "n") {
+    cancelTagDelete(state);
+    return false;
+  }
+  if (key === "q") return true;
+  return false;
 }
 
 function dispatchHistoryDeleteConfirmEvent(
@@ -523,7 +730,7 @@ function dispatchHistoryFilterInputEvent(
     case "submit":
       applyHistoryFilterText(state);
       return false;
-    case "quit":
+    case "cancel":
       state.history = {
         ...state.history,
         inputMode: "none",
@@ -557,7 +764,7 @@ function dispatchHelpEvent(
   event: TerminalInputEvent,
 ): boolean {
   switch (event.type) {
-    case "quit":
+    case "cancel":
     case "submit":
       closeOverlay(state);
       return false;
@@ -578,7 +785,7 @@ async function dispatchSettingsEvent(
   state: TuiAppState,
   event: TerminalInputEvent,
 ): Promise<boolean> {
-  if (event.type === "quit" || event.type === "submit") {
+  if (event.type === "cancel" || event.type === "submit") {
     closeOverlay(state);
     return false;
   }
@@ -601,7 +808,7 @@ async function dispatchCommandPaletteEvent(
   state: TuiAppState,
   event: TerminalInputEvent,
 ): Promise<boolean> {
-  if (event.type === "quit" || event.type === "submit") {
+  if (event.type === "cancel" || event.type === "submit") {
     closeOverlay(state);
     return false;
   }
@@ -677,6 +884,31 @@ function openHistory(state: TuiAppState): void {
   goToScreen(state, "history", { push: true });
 }
 
+function openTags(state: TuiAppState): void {
+  refreshTags(state);
+  goToScreen(state, "tags", { push: true });
+}
+
+function openHistoryForSelectedTag(state: TuiAppState): void {
+  const tag = selectedTag(state);
+  if (tag === null) {
+    state.tags = { ...state.tags, status: "no tag selected" };
+    return;
+  }
+  const filterText = tagFilterText(tag.name);
+  state.history = {
+    ...state.history,
+    filter: { tags: [tag.name], tagMatch: "all" },
+    filterText,
+    appliedFilterText: filterText,
+    sort: "newest",
+    list: { cursor: 0, offset: 0 },
+    status: null,
+  };
+  refreshHistory(state);
+  goToScreen(state, "history", { push: true });
+}
+
 function openSelectedHistoryResult(state: TuiAppState): void {
   const selected = selectedHistoryResult(state);
   if (selected === null) {
@@ -694,6 +926,29 @@ function openSelectedHistoryResult(state: TuiAppState): void {
     status: detail === null ? "result not found" : null,
   };
   goToScreen(state, "resultDetail", { push: true });
+}
+
+function openResultTagEditor(
+  state: TuiAppState,
+  saved: SavedResult | null,
+): void {
+  if (saved === null) {
+    state.resultStatus = "no saved result to tag";
+    return;
+  }
+  state.tags = {
+    ...state.tags,
+    inputMode: "resultTags",
+    draft: formatTagListForEdit(saved.tags),
+    editingResultId: saved.id,
+    status: "edit result tags",
+  };
+  state.resultStatus = null;
+  goToScreen(state, "tagEditor", { push: true });
+}
+
+export function openSavedResultTagEditor(state: TuiAppState): void {
+  openResultTagEditor(state, state.savedResult);
 }
 
 function armHistoryDelete(state: TuiAppState): void {
@@ -714,6 +969,125 @@ function cancelHistoryDelete(state: TuiAppState): void {
     ...state.history,
     pendingDeleteId: null,
     status: "delete cancelled",
+  };
+}
+
+function cancelTagDelete(state: TuiAppState): void {
+  state.tags = {
+    ...state.tags,
+    pendingDeleteTag: null,
+    status: "delete cancelled",
+  };
+}
+
+function selectedTag(state: TuiAppState): TagSummary | null {
+  return state.tags.summaries[state.tags.list.cursor] ?? null;
+}
+
+function saveTagEditor(state: TuiAppState): void {
+  if (
+    state.tags.inputMode !== "resultTags" ||
+    state.tags.editingResultId === null ||
+    state.tagStore === undefined
+  ) {
+    state.tags = { ...state.tags, status: "tag editor unavailable" };
+    goBack(state);
+    return;
+  }
+  const id = state.tags.editingResultId;
+  const tags = state.tagStore.setResultTags(
+    id,
+    parseTagListInput(state.tags.draft),
+  );
+  const saved = state.tagStore.getResult(id);
+  state.savedResult = state.savedResult?.id === id ? saved : state.savedResult;
+  state.history = {
+    ...state.history,
+    detail: state.history.detail?.id === id ? saved : state.history.detail,
+    results: state.history.results.map((result) =>
+      result.id === id && saved !== null ? saved : result,
+    ),
+  };
+  refreshHistory(state);
+  refreshTags(state);
+  state.tags = {
+    ...state.tags,
+    inputMode: "none",
+    draft: "",
+    editingResultId: null,
+    status: `saved tags ${tags.length > 0 ? tags.join(" ") : "none"}`,
+  };
+  state.resultStatus = null;
+  goBack(state);
+}
+
+function cancelTagEditor(state: TuiAppState): void {
+  state.tags = {
+    ...state.tags,
+    inputMode: "none",
+    draft: "",
+    editingResultId: null,
+    status: "tag edit cancelled",
+  };
+  state.resultStatus = null;
+  goBack(state);
+}
+
+function saveTagInput(state: TuiAppState): void {
+  if (state.tags.inputMode === "defaultTags") {
+    state.config.defaultResultTags = parseTagListInput(state.tags.draft);
+    state.tags = {
+      ...state.tags,
+      inputMode: "none",
+      draft: "",
+      status: `default tags ${state.config.defaultResultTags.join(" ") || "none"}`,
+    };
+    return;
+  }
+  if (state.tags.inputMode === "renameTag") {
+    const tag = selectedTag(state);
+    if (tag === null || state.tagStore === undefined) {
+      state.tags = {
+        ...state.tags,
+        inputMode: "none",
+        status: "no tag selected",
+      };
+      return;
+    }
+    const [newName] = parseTagListInput(state.tags.draft);
+    if (newName === undefined) {
+      state.tags = { ...state.tags, status: "tag name required" };
+      return;
+    }
+    state.tagStore.renameTag(tag.name, newName);
+    refreshHistory(state);
+    refreshTags(state);
+    state.tags = {
+      ...state.tags,
+      inputMode: "none",
+      draft: "",
+      status: `renamed ${tag.name} to ${newName}`,
+    };
+  }
+}
+
+function deleteSelectedTag(state: TuiAppState): void {
+  const tag = state.tags.pendingDeleteTag;
+  if (tag === null || state.tagStore === undefined) {
+    state.tags = {
+      ...state.tags,
+      pendingDeleteTag: null,
+      status: "no tag selected",
+    };
+    return;
+  }
+  state.tagStore.deleteTag(tag);
+  refreshHistory(state);
+  refreshTags(state);
+  state.tags = {
+    ...state.tags,
+    pendingDeleteTag: null,
+    status: `deleted tag ${tag}`,
   };
 }
 
@@ -831,6 +1205,9 @@ async function applyDashboardKey(
     case "h":
       openHistory(state);
       return false;
+    case "#":
+      openTags(state);
+      return false;
     case "j":
       moveDashboardRecentCursor(state, 1);
       return false;
@@ -893,6 +1270,60 @@ async function applyHistoryKey(
   }
 }
 
+function applyTagsKey(state: TuiAppState, text: string): boolean {
+  const key = text.toLowerCase();
+  switch (key) {
+    case "j":
+      moveTagCursor(state, 1);
+      return false;
+    case "k":
+      moveTagCursor(state, -1);
+      return false;
+    case "r": {
+      const tag = selectedTag(state);
+      if (tag === null) {
+        state.tags = { ...state.tags, status: "no tag selected" };
+        return false;
+      }
+      state.tags = {
+        ...state.tags,
+        inputMode: "renameTag",
+        draft: tag.name,
+        status: "rename tag",
+      };
+      return false;
+    }
+    case "d": {
+      const tag = selectedTag(state);
+      if (tag === null) {
+        state.tags = { ...state.tags, status: "no tag selected" };
+        return false;
+      }
+      state.tags = {
+        ...state.tags,
+        pendingDeleteTag: tag.name,
+        status: `delete tag ${tag.name}? y/n`,
+      };
+      return false;
+    }
+    case "n":
+      state.tags = {
+        ...state.tags,
+        inputMode: "defaultTags",
+        draft: formatTagListForEdit(state.config.defaultResultTags),
+        status: "edit default tags",
+      };
+      return false;
+    case "m":
+      goHome(state);
+      return false;
+    case "q":
+      return true;
+    default:
+      return false;
+  }
+}
+
 async function applyResultDetailKey(
   state: TuiAppState,
   text: string,
@@ -912,6 +1343,10 @@ async function applyResultDetailKey(
         pendingDeleteId: detail.id,
         status: `delete ${shortId(detail.id)}? y/n`,
       };
+      return false;
+    case "#":
+    case "t":
+      openResultTagEditor(state, detail);
       return false;
     case "e":
       await exportHistoryResult(state, detail.id);
@@ -937,6 +1372,10 @@ async function applyResultKey(
       return false;
     case "s":
       openStats(state, "result");
+      return false;
+    case "#":
+    case "t":
+      openResultTagEditor(state, state.savedResult);
       return false;
     case "m":
       goHome(state);
@@ -1252,8 +1691,28 @@ function createHistoryState(): TuiHistoryState {
   };
 }
 
+function createTagState(): TuiTagState {
+  return {
+    summaries: [],
+    list: { cursor: 0, offset: 0 },
+    inputMode: "none",
+    draft: "",
+    editingResultId: null,
+    status: null,
+    pendingDeleteTag: null,
+  };
+}
+
 function historyViewportSize(): number {
   return 12;
+}
+
+function tagViewportSize(): number {
+  return 12;
+}
+
+function tagFilterText(tag: string): string {
+  return /^[^\s"\\]+$/u.test(tag) ? `tag:${tag}` : `tag:${JSON.stringify(tag)}`;
 }
 
 function deleteLastFilterWord(value: string): string {

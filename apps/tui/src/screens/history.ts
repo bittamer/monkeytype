@@ -122,6 +122,7 @@ export function renderResultDetailScreen(
     renderFooter(
       [
         { key: "enter", label: "back" },
+        { key: "#", label: "tags" },
         { key: "d", label: "delete" },
         { key: "e", label: "export" },
         { key: "m", label: "dashboard" },

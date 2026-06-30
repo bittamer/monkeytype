@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import type { CoreConfig } from "@monkeytype/typing-core";
+import { normalizeTagList } from "./tag-list.js";
 
 export type TuiMode = "words" | "time" | "quote" | "custom" | "zen";
 export type ColorMode = "auto" | "none" | "256" | "truecolor";
@@ -36,6 +37,8 @@ export type TuiConfig = {
   maxWordRows: number;
   showCommandHints: boolean;
   resultSaving: boolean;
+  defaultResultTags: string[];
+  promptForTagsAfterTest: boolean;
   keybindings: TuiKeybindings;
 };
 
@@ -85,6 +88,8 @@ export const defaultTuiConfig: TuiConfig = {
   maxWordRows: 5,
   showCommandHints: true,
   resultSaving: true,
+  defaultResultTags: [],
+  promptForTagsAfterTest: false,
   keybindings: {
     help: "f1",
     settings: "f2",
@@ -98,6 +103,7 @@ export function cloneTuiConfig(
   return {
     ...config,
     funboxes: [...config.funboxes],
+    defaultResultTags: [...config.defaultResultTags],
     keybindings: { ...config.keybindings },
   };
 }
@@ -265,6 +271,11 @@ export function normalizeTuiConfig(value: unknown): TuiConfig {
       value["resultSaving"],
       defaultTuiConfig.resultSaving,
     ),
+    defaultResultTags: readTagList(value["defaultResultTags"]),
+    promptForTagsAfterTest: readBoolean(
+      value["promptForTagsAfterTest"],
+      defaultTuiConfig.promptForTagsAfterTest,
+    ),
     keybindings: readKeybindings(value["keybindings"]),
   };
 }
@@ -338,6 +349,13 @@ function readStringList(value: unknown): string[] {
         .filter(Boolean),
     ),
   ].slice(0, 20);
+}
+
+function readTagList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return normalizeTagList(
+    value.filter((item): item is string => typeof item === "string"),
+  );
 }
 
 function readNullableString(value: unknown): string | null {

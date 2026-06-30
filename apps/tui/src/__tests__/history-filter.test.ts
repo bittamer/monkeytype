@@ -47,4 +47,15 @@ describe("history filter parser", () => {
       "daily",
     ]);
   });
+
+  it("parses quoted tag values with whitespace", () => {
+    expect(parseHistoryFilter('tag:"Space Tag" tag:"needs,escape"')).toEqual({
+      filter: {
+        tags: ["Space Tag", "needs,escape"],
+        tagMatch: "all",
+      },
+      sort: undefined,
+      errors: [],
+    });
+  });
 });
