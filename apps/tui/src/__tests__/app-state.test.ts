@@ -4,6 +4,8 @@ import {
   type TypingResult,
 } from "@monkeytype/typing-core";
 import type {
+  FavoriteQuote,
+  SavedCustomText,
   SavedResult,
   SavedSession,
   SessionSummary,
@@ -19,6 +21,8 @@ import {
   refreshSessions,
   tickAppState,
   type TuiHistoryStore,
+  type TuiContentStore,
+  type TuiFavoriteQuoteSummary,
   type TuiSessionStore,
   type TuiTagStore,
   type TuiStatsSnapshot,
@@ -1406,6 +1410,137 @@ describe("TUI app state", () => {
       stripAnsi(renderApp(state, { columns: 80, color: false })),
     ).toContain("no saved result to tag");
   });
+
+  it("creates, starts and deletes custom texts from the library", async () => {
+    const content = contentStore();
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1, language: "english" },
+      },
+      defaultTuiConfig,
+      {
+        contentStore: content,
+        resolveEngineOptions: async (config) =>
+          libraryResolvedOptions(config, content),
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "l", now: 0 });
+    expect(state.screen).toBe("library");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "n", now: 1 });
+    expect(state.library.inputMode).toBe("customName");
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "daily",
+      now: 2,
+    });
+    await dispatchTerminalEvent(state, { type: "submit", now: 3 });
+    expect(state.library.inputMode).toBe("customText");
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "alpha beta",
+      now: 4,
+    });
+    await dispatchTerminalEvent(state, { type: "submit", now: 5 });
+
+    expect(state.library.customTexts[0]?.name).toBe("daily");
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("daily");
+
+    await dispatchTerminalEvent(state, { type: "submit", now: 6 });
+    expect(state.screen).toBe("test");
+    expect(state.config.mode).toBe("custom");
+    expect(state.engine.getState().target).toBe("alpha beta");
+
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "alpha beta",
+      now: 7,
+    });
+    expect(state.screen).toBe("result");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "l", now: 8 });
+    expect(state.screen).toBe("library");
+    await dispatchTerminalEvent(state, { type: "insert", text: "d", now: 9 });
+    expect(state.library.pendingDelete).toMatchObject({ type: "custom" });
+    await dispatchTerminalEvent(state, { type: "insert", text: "y", now: 10 });
+
+    expect(state.library.customTexts).toHaveLength(0);
+    expect(state.library.status).toContain("deleted daily");
+    expect(state.config.mode).toBe("words");
+
+    await dispatchTerminalEvent(state, { type: "cancel", now: 11 });
+    expect(state.screen).toBe("result");
+    await dispatchTerminalEvent(state, { type: "insert", text: "c", now: 12 });
+    expect(state.screen).toBe("test");
+    expect(state.engine.getState().target).not.toBe("alpha beta");
+  });
+
+  it("toggles quote favorites and starts favorite quote tests", async () => {
+    const content = contentStore();
+    const state = createAppState(
+      {
+        generated: {
+          source: "quote",
+          quoteId: 42,
+          words: ["quoted"],
+          targetText: "quoted",
+        },
+        config: { mode: "quote", mode2: 42, language: "english" },
+      },
+      defaultTuiConfig,
+      {
+        contentStore: content,
+        resolveEngineOptions: async (config, context) =>
+          libraryResolvedOptions(config, content, context.seed),
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "submit", now: 0 });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "quoted",
+      now: 1,
+    });
+    expect(state.screen).toBe("result");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "f", now: 2 });
+    expect(content.isFavoriteQuote("english", 42)).toBe(true);
+    content.favoriteQuote("german", 7);
+    expect(state.resultStatus).toContain("saved favorite english 42");
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("f unfavorite");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "l", now: 3 });
+    expect(state.screen).toBe("library");
+    expect(state.library.favoriteQuotes[0]?.quoteId).toBe(7);
+    await dispatchTerminalEvent(state, { type: "insert", text: "2", now: 4 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "j", now: 5 });
+    await dispatchTerminalEvent(state, { type: "submit", now: 6 });
+
+    expect(state.screen).toBe("test");
+    expect(state.config.mode).toBe("quote");
+    expect(state.config.quoteId).toBe(42);
+    expect(state.engine.getState().target).toBe("quote-42");
+
+    state.screen = "library";
+    await dispatchTerminalEvent(state, { type: "insert", text: "k", now: 7 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "t", now: 8 });
+    expect(state.screen).toBe("test");
+    expect(state.config.favoriteQuotesOnly).toBe(true);
+    expect(state.config.language).toBe("german");
+    expect(state.engine.getState().target).toBe("quote-7");
+
+    state.screen = "library";
+    await dispatchTerminalEvent(state, { type: "insert", text: "d", now: 9 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "y", now: 10 });
+    expect(content.isFavoriteQuote("german", 7)).toBe(false);
+    expect(state.config.favoriteQuotesOnly).toBe(false);
+  });
 });
 
 describe("TUI time rendering", () => {
@@ -1618,6 +1753,139 @@ function resolvedOptions(
     words: [`words-${seed}`, "alpha", "beta"].slice(0, words),
     config: { mode: "words", mode2: words, language: "english" },
   };
+}
+
+async function libraryResolvedOptions(
+  config: TuiConfig,
+  content: TuiContentStore,
+  seed = 1,
+): Promise<TypingEngineOptions> {
+  if (config.mode === "custom") {
+    const text =
+      config.customTextName === null
+        ? config.customText
+        : content.getCustomText(config.customTextName)?.text;
+    if (text === null || text === undefined || text.trim().length === 0) {
+      throw new Error("Custom text not found");
+    }
+    return {
+      generated: {
+        source: "custom",
+        words: wordsFromText(text),
+        targetText: text,
+      },
+      config: {
+        mode: "custom",
+        mode2: wordsFromText(text).length,
+        language: config.language,
+      },
+    };
+  }
+  if (config.mode === "quote") {
+    const favoriteQuotes =
+      config.favoriteQuotesOnly && config.quoteId === null
+        ? await content.listFavoriteQuotes(config.language)
+        : [];
+    const quoteId =
+      config.quoteId ??
+      favoriteQuotes[Math.abs(seed) % favoriteQuotes.length]?.quoteId;
+    if (quoteId === undefined) throw new Error("No favorite quotes");
+    return {
+      generated: {
+        source: "quote",
+        quoteId,
+        words: [`quote-${quoteId}`],
+        targetText: `quote-${quoteId}`,
+      },
+      config: { mode: "quote", mode2: quoteId, language: config.language },
+    };
+  }
+  return resolvedOptions(config.mode, seed, config.words);
+}
+
+function contentStore(): TuiContentStore {
+  const customTexts: SavedCustomText[] = [];
+  const favoriteQuotes: FavoriteQuote[] = [];
+  let nextId = 1;
+  let tick = 1;
+  const now = (): string =>
+    `2026-06-23T00:00:${String(tick++).padStart(2, "0")}.000Z`;
+  return {
+    listCustomTexts: () => customTexts,
+    saveCustomText: (input) => {
+      const name = input.name.trim();
+      const text = input.text.trim();
+      if (name.length === 0) throw new Error("custom text name is required");
+      if (text.length === 0) throw new Error("custom text is required");
+      const existing = customTexts.find((item) => item.name === name);
+      if (existing !== undefined) {
+        existing.text = text;
+        existing.updatedAt = now();
+        return existing;
+      }
+      const saved: SavedCustomText = {
+        id: `custom-${nextId++}`,
+        name,
+        text,
+        createdAt: now(),
+        updatedAt: now(),
+      };
+      customTexts.unshift(saved);
+      return saved;
+    },
+    getCustomText: (idOrName) =>
+      customTexts.find(
+        (item) => item.id === idOrName || item.name === idOrName,
+      ) ?? null,
+    deleteCustomText: (idOrName) => {
+      const index = customTexts.findIndex(
+        (item) => item.id === idOrName || item.name === idOrName,
+      );
+      if (index === -1) return false;
+      customTexts.splice(index, 1);
+      return true;
+    },
+    listFavoriteQuotes: async (language) =>
+      favoriteQuotes
+        .filter((favorite) =>
+          language === undefined ? true : favorite.language === language,
+        )
+        .map(
+          (favorite): TuiFavoriteQuoteSummary => ({
+            ...favorite,
+            source: "test",
+            length: `quote-${favorite.quoteId}`.length,
+            preview: `quote-${favorite.quoteId}`,
+            missing: false,
+          }),
+        ),
+    favoriteQuote: (language, quoteId) => {
+      const existing = favoriteQuotes.find(
+        (favorite) =>
+          favorite.language === language && favorite.quoteId === quoteId,
+      );
+      if (existing !== undefined) return existing;
+      const favorite = { language, quoteId, createdAt: now() };
+      favoriteQuotes.unshift(favorite);
+      return favorite;
+    },
+    unfavoriteQuote: (language, quoteId) => {
+      const index = favoriteQuotes.findIndex(
+        (favorite) =>
+          favorite.language === language && favorite.quoteId === quoteId,
+      );
+      if (index !== -1) favoriteQuotes.splice(index, 1);
+    },
+    isFavoriteQuote: (language, quoteId) =>
+      favoriteQuotes.some(
+        (favorite) =>
+          favorite.language === language && favorite.quoteId === quoteId,
+      ),
+  };
+}
+
+function wordsFromText(text: string): string[] {
+  return text.trim().split(/\s+/u).filter(Boolean);
 }
 
 function statsSnapshot(totalTests: number): TuiStatsSnapshot {

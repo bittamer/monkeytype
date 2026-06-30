@@ -8,11 +8,13 @@ import {
 import type {
   ActivityDay,
   AggregateStats,
+  FavoriteQuote,
   LocalStats,
   PersonalBest,
   ResultFilter,
   ResultSearchOptions,
   ResultSort,
+  SavedCustomText,
   SavedResult,
   SavedSession,
   SessionSummary,
@@ -71,6 +73,7 @@ export type TuiScreen =
   | "replay"
   | "tags"
   | "tagEditor"
+  | "library"
   | "sessions"
   | "settings"
   | "help"
@@ -91,6 +94,7 @@ export type TuiAppState = {
   history: TuiHistoryState;
   replay: TuiReplayState;
   tags: TuiTagState;
+  library: TuiLibraryState;
   session: TuiSessionState;
   settings: TuiSettingsState;
   commandPalette: TuiCommandPaletteState;
@@ -101,6 +105,7 @@ export type TuiAppState = {
   loadStats?: TuiStatsLoader;
   historyStore?: TuiHistoryStore;
   tagStore?: TuiTagStore;
+  contentStore?: TuiContentStore;
   sessionStore?: TuiSessionStore;
   statsChartMode: TuiStatsChartMode;
   statsTab: TuiStatsTab;
@@ -201,6 +206,45 @@ export type TuiTagStore = {
   deleteTag: (name: string) => void;
 };
 
+export type TuiLibraryTab = "custom" | "quotes";
+
+export type TuiFavoriteQuoteSummary = FavoriteQuote & {
+  source: string | null;
+  length: number | null;
+  preview: string | null;
+  missing: boolean;
+};
+
+export type TuiLibraryPendingDelete =
+  | { type: "custom"; name: string }
+  | { type: "quote"; language: string; quoteId: number }
+  | null;
+
+export type TuiLibraryState = {
+  tab: TuiLibraryTab;
+  customTexts: SavedCustomText[];
+  favoriteQuotes: TuiFavoriteQuoteSummary[];
+  customList: ListNavigationState;
+  quoteList: ListNavigationState;
+  inputMode: "none" | "customName" | "customText";
+  draft: string;
+  draftName: string;
+  editingCustomName: string | null;
+  pendingDelete: TuiLibraryPendingDelete;
+  status: string | null;
+};
+
+export type TuiContentStore = {
+  listCustomTexts: (limit?: number) => SavedCustomText[];
+  saveCustomText: (input: { name: string; text: string }) => SavedCustomText;
+  getCustomText: (idOrName: string) => SavedCustomText | null;
+  deleteCustomText: (idOrName: string) => boolean;
+  listFavoriteQuotes: (language?: string) => Promise<TuiFavoriteQuoteSummary[]>;
+  favoriteQuote: (language: string, quoteId: number) => FavoriteQuote;
+  unfavoriteQuote: (language: string, quoteId: number) => void;
+  isFavoriteQuote: (language: string, quoteId: number) => boolean;
+};
+
 export type TuiSessionState = {
   active: SavedSession | null;
   summary: SessionSummary | null;
@@ -247,6 +291,7 @@ export function createAppState(
     loadStats?: TuiStatsLoader;
     historyStore?: TuiHistoryStore;
     tagStore?: TuiTagStore;
+    contentStore?: TuiContentStore;
     sessionStore?: TuiSessionStore;
   } = {},
 ): TuiAppState {
@@ -265,6 +310,7 @@ export function createAppState(
     history: createHistoryState(),
     replay: createReplayState(),
     tags: createTagState(),
+    library: createLibraryState(),
     session: createSessionState(options.sessionStore),
     settings: createSettingsState(),
     commandPalette: createCommandPaletteState(),
@@ -275,6 +321,7 @@ export function createAppState(
     loadStats: options.loadStats,
     historyStore: options.historyStore,
     tagStore: options.tagStore,
+    contentStore: options.contentStore,
     sessionStore: options.sessionStore,
     statsChartMode: "both",
     statsTab: "overview",
@@ -317,6 +364,9 @@ export async function dispatchTerminalEvent(
   }
   if (state.screen === "tagEditor") {
     return dispatchTagEditorEvent(state, event);
+  }
+  if (state.screen === "library") {
+    return await dispatchLibraryEvent(state, event);
   }
   if (state.screen === "sessions") {
     return await dispatchSessionsEvent(state, event);
@@ -474,6 +524,40 @@ export function refreshTags(state: TuiAppState): void {
   };
 }
 
+export async function refreshLibrary(state: TuiAppState): Promise<void> {
+  if (state.contentStore === undefined) {
+    state.library = {
+      ...state.library,
+      customTexts: [],
+      favoriteQuotes: [],
+      customList: { cursor: 0, offset: 0 },
+      quoteList: { cursor: 0, offset: 0 },
+      status: "local library unavailable",
+    };
+    return;
+  }
+
+  const customTexts = state.contentStore.listCustomTexts(100);
+  const favoriteQuotes = await state.contentStore.listFavoriteQuotes();
+  state.library = {
+    ...state.library,
+    customTexts,
+    favoriteQuotes,
+    customList: moveListCursor(
+      state.library.customList,
+      customTexts.length,
+      0,
+      libraryViewportSize(),
+    ),
+    quoteList: moveListCursor(
+      state.library.quoteList,
+      favoriteQuotes.length,
+      0,
+      libraryViewportSize(),
+    ),
+  };
+}
+
 export function refreshSessions(state: TuiAppState): void {
   if (state.sessionStore === undefined) {
     state.session = {
@@ -512,6 +596,32 @@ export function moveTagCursor(state: TuiAppState, delta: number): void {
   };
 }
 
+export function moveLibraryCursor(state: TuiAppState, delta: number): void {
+  if (state.library.tab === "custom") {
+    state.library = {
+      ...state.library,
+      customList: moveListCursor(
+        state.library.customList,
+        state.library.customTexts.length,
+        delta,
+        libraryViewportSize(),
+      ),
+      status: null,
+    };
+    return;
+  }
+  state.library = {
+    ...state.library,
+    quoteList: moveListCursor(
+      state.library.quoteList,
+      state.library.favoriteQuotes.length,
+      delta,
+      libraryViewportSize(),
+    ),
+    status: null,
+  };
+}
+
 export async function continueAppState(
   state: TuiAppState,
   now: number,
@@ -519,20 +629,31 @@ export async function continueAppState(
   const snapshot = state.engine.getState();
   if (snapshot.result !== null) state.lastResult = snapshot.result;
   const config = coreConfigFromTui(state.config, snapshot.config);
+  const previousSeed = state.contentSeed;
+  const previousOptions = state.engineOptions;
   state.contentSeed += 1;
-  state.engineOptions =
-    state.resolveEngineOptions === undefined
-      ? continueOptionsFromSnapshot(snapshot, config, state.contentSeed)
-      : await state.resolveEngineOptions(cloneTuiConfig(state.config), {
-          seed: state.contentSeed,
-          reason: "continue",
-        });
-  state.engine.restart(state.engineOptions, now);
-  state.screen = "test";
-  state.previousScreen = "test";
-  state.navigationStack = [];
-  state.savedResult = null;
-  state.resultStatus = null;
+  try {
+    state.engineOptions =
+      state.resolveEngineOptions === undefined
+        ? continueOptionsFromSnapshot(snapshot, config, state.contentSeed)
+        : await state.resolveEngineOptions(cloneTuiConfig(state.config), {
+            seed: state.contentSeed,
+            reason: "continue",
+          });
+    state.engine.restart(state.engineOptions, now);
+    state.screen = "test";
+    state.previousScreen = "test";
+    state.navigationStack = [];
+    state.savedResult = null;
+    state.resultStatus = null;
+  } catch (error) {
+    state.contentSeed = previousSeed;
+    state.engineOptions = previousOptions;
+    setContentActionStatus(
+      state,
+      error instanceof Error ? error.message : "continue failed",
+    );
+  }
 }
 
 async function dispatchDashboardEvent(
@@ -744,6 +865,53 @@ async function dispatchTagsEvent(
   }
 }
 
+async function dispatchLibraryEvent(
+  state: TuiAppState,
+  event: TerminalInputEvent,
+): Promise<boolean> {
+  if (event.type === "cancel" && state.library.pendingDelete !== null) {
+    cancelLibraryDelete(state);
+    return false;
+  }
+  if (state.library.pendingDelete !== null) {
+    return await dispatchLibraryDeleteConfirmEvent(state, event);
+  }
+  if (state.library.inputMode !== "none") {
+    return await dispatchLibraryInputEvent(state, event);
+  }
+
+  switch (event.type) {
+    case "submit":
+      await startSelectedLibraryItem(state, event.now);
+      return false;
+    case "restart":
+      setLibraryTab(
+        state,
+        state.library.tab === "custom" ? "quotes" : "custom",
+      );
+      return false;
+    case "move":
+      moveLibraryCursor(state, event.delta);
+      return false;
+    case "insert":
+      return await applyLibraryKey(state, event.text, event.now);
+    case "openHelp":
+      openOverlay(state, "help");
+      return false;
+    case "openSettings":
+      openOverlay(state, "settings");
+      return false;
+    case "openCommandPalette":
+      openOverlay(state, "commandPalette");
+      return false;
+    case "cancel":
+      goBack(state);
+      return false;
+    default:
+      return false;
+  }
+}
+
 async function dispatchSessionsEvent(
   state: TuiAppState,
   event: TerminalInputEvent,
@@ -838,6 +1006,48 @@ function dispatchTagInputEvent(
   }
 }
 
+async function dispatchLibraryInputEvent(
+  state: TuiAppState,
+  event: TerminalInputEvent,
+): Promise<boolean> {
+  switch (event.type) {
+    case "submit":
+      if (state.library.inputMode === "customName") {
+        advanceCustomNameInput(state);
+      } else {
+        await saveCustomTextInput(state);
+      }
+      return false;
+    case "cancel":
+      state.library = {
+        ...state.library,
+        inputMode: "none",
+        draft: "",
+        draftName: "",
+        editingCustomName: null,
+        status: "custom text cancelled",
+      };
+      return false;
+    case "deleteBackward":
+      state.library = {
+        ...state.library,
+        draft:
+          event.granularity === "word"
+            ? deleteLastFilterWord(state.library.draft)
+            : state.library.draft.slice(0, -1),
+      };
+      return false;
+    case "insert":
+      state.library = {
+        ...state.library,
+        draft: `${state.library.draft}${event.text}`,
+      };
+      return false;
+    default:
+      return false;
+  }
+}
+
 function dispatchTagDeleteConfirmEvent(
   state: TuiAppState,
   event: TerminalInputEvent,
@@ -850,6 +1060,24 @@ function dispatchTagDeleteConfirmEvent(
   }
   if (key === "n") {
     cancelTagDelete(state);
+    return false;
+  }
+  if (key === "q") return true;
+  return false;
+}
+
+async function dispatchLibraryDeleteConfirmEvent(
+  state: TuiAppState,
+  event: TerminalInputEvent,
+): Promise<boolean> {
+  if (event.type !== "insert") return false;
+  const key = event.text.toLowerCase();
+  if (key === "y") {
+    await deletePendingLibraryItem(state);
+    return false;
+  }
+  if (key === "n") {
+    cancelLibraryDelete(state);
     return false;
   }
   if (key === "q") return true;
@@ -1195,6 +1423,11 @@ function openTags(state: TuiAppState): void {
   goToScreen(state, "tags", { push: true });
 }
 
+async function openLibrary(state: TuiAppState): Promise<void> {
+  await refreshLibrary(state);
+  goToScreen(state, "library", { push: true });
+}
+
 function openSessions(state: TuiAppState): void {
   refreshSessions(state);
   goToScreen(state, "sessions", { push: true });
@@ -1333,6 +1566,338 @@ function cancelTagDelete(state: TuiAppState): void {
     pendingDeleteTag: null,
     status: "delete cancelled",
   };
+}
+
+function setLibraryTab(state: TuiAppState, tab: TuiLibraryTab): void {
+  state.library = { ...state.library, tab, status: null };
+}
+
+function selectedCustomText(state: TuiAppState): SavedCustomText | null {
+  return state.library.customTexts[state.library.customList.cursor] ?? null;
+}
+
+function selectedFavoriteQuote(
+  state: TuiAppState,
+): TuiFavoriteQuoteSummary | null {
+  return state.library.favoriteQuotes[state.library.quoteList.cursor] ?? null;
+}
+
+async function startSelectedLibraryItem(
+  state: TuiAppState,
+  now: number,
+): Promise<void> {
+  if (state.library.tab === "custom") {
+    await startSelectedCustomText(state, now);
+    return;
+  }
+  await startSelectedFavoriteQuote(state, now);
+}
+
+async function startSelectedCustomText(
+  state: TuiAppState,
+  now: number,
+): Promise<void> {
+  const selected = selectedCustomText(state);
+  if (selected === null) {
+    state.library = { ...state.library, status: "no custom text selected" };
+    return;
+  }
+  await restartWithLibraryConfig(state, now, (config) => {
+    config.mode = "custom";
+    config.customTextName = selected.name;
+    config.customText = null;
+    config.practiceMissed = false;
+    config.practiceResultId = null;
+    config.quoteId = null;
+    config.favoriteQuotesOnly = false;
+  });
+}
+
+async function startSelectedFavoriteQuote(
+  state: TuiAppState,
+  now: number,
+): Promise<void> {
+  const selected = selectedFavoriteQuote(state);
+  if (selected === null) {
+    state.library = { ...state.library, status: "no favorite quote selected" };
+    return;
+  }
+  await restartWithLibraryConfig(state, now, (config) => {
+    config.mode = "quote";
+    config.language = selected.language;
+    config.quoteId = selected.quoteId;
+    config.favoriteQuotesOnly = false;
+    config.practiceMissed = false;
+    config.practiceResultId = null;
+    config.customText = null;
+    config.customTextName = null;
+  });
+}
+
+async function startFavoriteQuotePool(
+  state: TuiAppState,
+  now: number,
+): Promise<void> {
+  if (state.contentStore === undefined) {
+    state.library = { ...state.library, status: "local library unavailable" };
+    return;
+  }
+  const selected = selectedFavoriteQuote(state);
+  await restartWithLibraryConfig(state, now, (config) => {
+    config.mode = "quote";
+    if (selected !== null) config.language = selected.language;
+    config.quoteId = null;
+    config.favoriteQuotesOnly = true;
+    config.practiceMissed = false;
+    config.practiceResultId = null;
+    config.customText = null;
+    config.customTextName = null;
+  });
+}
+
+async function restartWithLibraryConfig(
+  state: TuiAppState,
+  now: number,
+  mutate: (config: TuiConfig) => void,
+): Promise<void> {
+  const previousConfig = cloneTuiConfig(state.config);
+  const previousSeed = state.contentSeed;
+  mutate(state.config);
+  try {
+    await restartWithConfig(state, now);
+    state.screen = "test";
+    state.previousScreen = "test";
+    state.navigationStack = [];
+    state.savedResult = null;
+    state.resultStatus = null;
+    state.library = { ...state.library, status: null };
+  } catch (error) {
+    state.config = previousConfig;
+    state.contentSeed = previousSeed;
+    state.library = {
+      ...state.library,
+      status: error instanceof Error ? error.message : "content unavailable",
+    };
+  }
+}
+
+function beginCustomTextCreate(state: TuiAppState): void {
+  if (state.contentStore === undefined) {
+    state.library = { ...state.library, status: "local library unavailable" };
+    return;
+  }
+  state.library = {
+    ...state.library,
+    inputMode: "customName",
+    draft: "",
+    draftName: "",
+    editingCustomName: null,
+    pendingDelete: null,
+    status: "enter custom text name",
+  };
+}
+
+function beginCustomTextEdit(state: TuiAppState): void {
+  const selected = selectedCustomText(state);
+  if (selected === null) {
+    state.library = { ...state.library, status: "no custom text selected" };
+    return;
+  }
+  state.library = {
+    ...state.library,
+    inputMode: "customText",
+    draft: selected.text,
+    draftName: selected.name,
+    editingCustomName: selected.name,
+    pendingDelete: null,
+    status: `edit ${selected.name}`,
+  };
+}
+
+function advanceCustomNameInput(state: TuiAppState): void {
+  const name = state.library.draft.trim();
+  if (name.length === 0) {
+    state.library = { ...state.library, status: "custom text name required" };
+    return;
+  }
+  state.library = {
+    ...state.library,
+    inputMode: "customText",
+    draft: "",
+    draftName: name,
+    status: "enter custom text",
+  };
+}
+
+async function saveCustomTextInput(state: TuiAppState): Promise<void> {
+  if (state.contentStore === undefined) {
+    state.library = { ...state.library, status: "local library unavailable" };
+    return;
+  }
+  try {
+    const saved = state.contentStore.saveCustomText({
+      name: state.library.draftName,
+      text: state.library.draft,
+    });
+    await refreshLibrary(state);
+    state.library = {
+      ...state.library,
+      inputMode: "none",
+      draft: "",
+      draftName: "",
+      editingCustomName: null,
+      status: `saved custom text ${saved.name}`,
+    };
+  } catch (error) {
+    state.library = {
+      ...state.library,
+      status:
+        error instanceof Error ? error.message : "custom text save failed",
+    };
+  }
+}
+
+function armLibraryDelete(state: TuiAppState): void {
+  if (state.library.tab === "custom") {
+    const selected = selectedCustomText(state);
+    if (selected === null) {
+      state.library = { ...state.library, status: "no custom text selected" };
+      return;
+    }
+    state.library = {
+      ...state.library,
+      pendingDelete: { type: "custom", name: selected.name },
+      status: `delete custom text ${selected.name}? y/n`,
+    };
+    return;
+  }
+
+  const selected = selectedFavoriteQuote(state);
+  if (selected === null) {
+    state.library = { ...state.library, status: "no favorite quote selected" };
+    return;
+  }
+  state.library = {
+    ...state.library,
+    pendingDelete: {
+      type: "quote",
+      language: selected.language,
+      quoteId: selected.quoteId,
+    },
+    status: `remove favorite ${selected.language} ${selected.quoteId}? y/n`,
+  };
+}
+
+function cancelLibraryDelete(state: TuiAppState): void {
+  state.library = {
+    ...state.library,
+    pendingDelete: null,
+    status: "delete cancelled",
+  };
+}
+
+async function deletePendingLibraryItem(state: TuiAppState): Promise<void> {
+  if (state.contentStore === undefined) {
+    state.library = {
+      ...state.library,
+      pendingDelete: null,
+      status: "local library unavailable",
+    };
+    return;
+  }
+  const pending = state.library.pendingDelete;
+  if (pending === null) {
+    state.library = { ...state.library, status: "nothing to delete" };
+    return;
+  }
+  if (pending.type === "custom") {
+    const deleted = state.contentStore.deleteCustomText(pending.name);
+    const wasActive =
+      deleted &&
+      state.config.mode === "custom" &&
+      state.config.customTextName === pending.name;
+    if (wasActive) clearCustomTextConfig(state);
+    await refreshLibrary(state);
+    state.library = {
+      ...state.library,
+      pendingDelete: null,
+      status: deleted
+        ? `deleted ${pending.name}${wasActive ? "; switched to words" : ""}`
+        : "custom text not found",
+    };
+    return;
+  }
+  state.contentStore.unfavoriteQuote(pending.language, pending.quoteId);
+  await refreshLibrary(state);
+  const remainingFavorites =
+    state.config.mode === "quote" && state.config.favoriteQuotesOnly
+      ? await state.contentStore.listFavoriteQuotes(state.config.language)
+      : [];
+  const disabledPool =
+    state.config.mode === "quote" &&
+    state.config.favoriteQuotesOnly &&
+    remainingFavorites.length === 0;
+  if (disabledPool) {
+    state.config.favoriteQuotesOnly = false;
+    state.config.quoteId = null;
+  }
+  state.library = {
+    ...state.library,
+    pendingDelete: null,
+    status: `removed favorite ${pending.language} ${pending.quoteId}${disabledPool ? "; favorite pool off" : ""}`,
+  };
+}
+
+function clearCustomTextConfig(state: TuiAppState): void {
+  state.config.mode = "words";
+  state.config.customTextName = null;
+  state.config.customText = null;
+  state.config.practiceMissed = false;
+  state.config.practiceResultId = null;
+}
+
+async function toggleCurrentQuoteFavorite(state: TuiAppState): Promise<void> {
+  if (state.contentStore === undefined) {
+    setContentActionStatus(state, "local library unavailable");
+    return;
+  }
+  const target = currentQuoteTarget(state);
+  if (target === null) {
+    setContentActionStatus(state, "current result is not a quote");
+    return;
+  }
+  const favorited = state.contentStore.isFavoriteQuote(
+    target.language,
+    target.quoteId,
+  );
+  if (favorited) {
+    state.contentStore.unfavoriteQuote(target.language, target.quoteId);
+  } else {
+    state.contentStore.favoriteQuote(target.language, target.quoteId);
+  }
+  await refreshLibrary(state);
+  setContentActionStatus(
+    state,
+    `${favorited ? "removed" : "saved"} favorite ${target.language} ${target.quoteId}`,
+  );
+}
+
+function currentQuoteTarget(
+  state: TuiAppState,
+): { language: string; quoteId: number } | null {
+  const result = state.engine.getState().result ?? state.lastResult;
+  if (result === null || result.mode !== "quote") return null;
+  const quoteId = Number(result.mode2);
+  if (!Number.isInteger(quoteId)) return null;
+  return { language: result.language, quoteId };
+}
+
+function setContentActionStatus(state: TuiAppState, status: string): void {
+  if (state.screen === "library") {
+    state.library = { ...state.library, status };
+    return;
+  }
+  state.resultStatus = status;
 }
 
 function selectedTag(state: TuiAppState): TagSummary | null {
@@ -1657,6 +2222,9 @@ async function applyDashboardKey(
     case "#":
       openTags(state);
       return false;
+    case "l":
+      await openLibrary(state);
+      return false;
     case "p":
       openSessions(state);
       return false;
@@ -1776,6 +2344,60 @@ function applyTagsKey(state: TuiAppState, text: string): boolean {
   }
 }
 
+async function applyLibraryKey(
+  state: TuiAppState,
+  text: string,
+  now: number,
+): Promise<boolean> {
+  const key = text.toLowerCase();
+  switch (key) {
+    case "1":
+      setLibraryTab(state, "custom");
+      return false;
+    case "2":
+      setLibraryTab(state, "quotes");
+      return false;
+    case "h":
+      setLibraryTab(state, "custom");
+      return false;
+    case "l":
+      setLibraryTab(state, "quotes");
+      return false;
+    case "j":
+      moveLibraryCursor(state, 1);
+      return false;
+    case "k":
+      moveLibraryCursor(state, -1);
+      return false;
+    case "n":
+      if (state.library.tab === "custom") beginCustomTextCreate(state);
+      return false;
+    case "e":
+      if (state.library.tab === "custom") beginCustomTextEdit(state);
+      return false;
+    case "d":
+      armLibraryDelete(state);
+      return false;
+    case "t":
+      if (state.library.tab === "quotes") {
+        await startFavoriteQuotePool(state, now);
+      } else {
+        await startSelectedCustomText(state, now);
+      }
+      return false;
+    case "f":
+      await toggleCurrentQuoteFavorite(state);
+      return false;
+    case "m":
+      goHome(state);
+      return false;
+    case "q":
+      return true;
+    default:
+      return false;
+  }
+}
+
 async function applyResultDetailKey(
   state: TuiAppState,
   text: string,
@@ -1836,8 +2458,14 @@ async function applyResultKey(
     case "p":
       await practiceMissedWords(state, now);
       return false;
+    case "f":
+      await toggleCurrentQuoteFavorite(state);
+      return false;
     case "h":
       openHistory(state);
+      return false;
+    case "l":
+      await openLibrary(state);
       return false;
     case "d":
       armSavedResultDelete(state);
@@ -2559,6 +3187,10 @@ async function runCommandById(
       closePaletteIfOpen(state);
       openTags(state);
       break;
+    case "openLibrary":
+      closePaletteIfOpen(state);
+      await openLibrary(state);
+      break;
     case "openSessions":
       closePaletteIfOpen(state);
       openSessions(state);
@@ -2692,6 +3324,22 @@ async function runCommandById(
     case "editDefaultTags":
       closePaletteIfOpen(state);
       openDefaultTagsEditor(state);
+      break;
+    case "createCustomText":
+      closePaletteIfOpen(state);
+      await openLibrary(state);
+      setLibraryTab(state, "custom");
+      beginCustomTextCreate(state);
+      break;
+    case "toggleQuoteFavorite":
+      closePaletteIfOpen(state);
+      await toggleCurrentQuoteFavorite(state);
+      break;
+    case "testFavoriteQuotesOnly":
+      closePaletteIfOpen(state);
+      await openLibrary(state);
+      setLibraryTab(state, "quotes");
+      await startFavoriteQuotePool(state, now);
       break;
     case "tagResultDaily":
       closePaletteIfOpen(state);
@@ -2961,6 +3609,13 @@ function commandEnabled(state: TuiAppState, id: CommandId): boolean {
       return (
         state.tagStore !== undefined && commandTargetResult(state) !== null
       );
+    case "createCustomText":
+    case "testFavoriteQuotesOnly":
+      return state.contentStore !== undefined;
+    case "toggleQuoteFavorite":
+      return (
+        state.contentStore !== undefined && currentQuoteTarget(state) !== null
+      );
     case "filterSelectedTag":
       return selectedTag(state) !== null;
     case "practiceMissedWords":
@@ -3178,6 +3833,22 @@ function createTagState(): TuiTagState {
   };
 }
 
+function createLibraryState(): TuiLibraryState {
+  return {
+    tab: "custom",
+    customTexts: [],
+    favoriteQuotes: [],
+    customList: { cursor: 0, offset: 0 },
+    quoteList: { cursor: 0, offset: 0 },
+    inputMode: "none",
+    draft: "",
+    draftName: "",
+    editingCustomName: null,
+    pendingDelete: null,
+    status: null,
+  };
+}
+
 function createSessionState(store?: TuiSessionStore): TuiSessionState {
   if (store === undefined) {
     return {
@@ -3209,6 +3880,10 @@ function historyViewportSize(): number {
 }
 
 function tagViewportSize(): number {
+  return 12;
+}
+
+function libraryViewportSize(): number {
   return 12;
 }
 

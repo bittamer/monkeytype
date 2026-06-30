@@ -32,6 +32,9 @@ describe("command palette", () => {
     expect(matchCommands(COMMAND_DEFINITIONS, "history")[0]?.id).toBe(
       "openHistory",
     );
+    expect(matchCommands(COMMAND_DEFINITIONS, "library")[0]?.id).toBe(
+      "openLibrary",
+    );
   });
 
   it("filters out non-matching commands", () => {

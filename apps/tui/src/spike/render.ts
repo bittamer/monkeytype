@@ -6,6 +6,7 @@ import {
   renderHistoryScreen,
   renderResultDetailScreen,
 } from "../screens/history.js";
+import { renderLibraryScreen } from "../screens/library.js";
 import { renderResultScreen } from "../screens/result.js";
 import { renderReplayScreen } from "../screens/replay.js";
 import { renderSessionsScreen } from "../screens/sessions.js";
@@ -59,6 +60,13 @@ export function renderApp(state: TuiAppState, options: RenderOptions): string {
       return renderTagsScreen(state.tags, state.config, options);
     case "tagEditor":
       return renderTagEditorScreen(state.tags, options);
+    case "library":
+      return renderLibraryScreen(state.library, options, {
+        currentQuoteAvailable:
+          state.contentStore !== undefined &&
+          (snapshot.result?.mode === "quote" ||
+            state.lastResult?.mode === "quote"),
+      });
     case "sessions":
       return renderSessionsScreen(state.session, options);
     case "settings":
@@ -84,6 +92,15 @@ export function renderApp(state: TuiAppState, options: RenderOptions): string {
         tagStatus: state.resultStatus,
         sessionActive: state.session.active !== null,
         sessionSummary: state.session.summary,
+        quoteFavoriteAvailable:
+          snapshot.result?.mode === "quote" && state.contentStore !== undefined,
+        quoteFavorited:
+          snapshot.result?.mode === "quote" &&
+          state.contentStore !== undefined &&
+          state.contentStore.isFavoriteQuote(
+            snapshot.result.language,
+            Number(snapshot.result.mode2),
+          ),
       });
     case "test":
       return renderSpike(snapshot, options);

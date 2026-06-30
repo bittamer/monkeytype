@@ -4,6 +4,7 @@ export type CommandId =
   | "openStats"
   | "openHistory"
   | "openTags"
+  | "openLibrary"
   | "openSessions"
   | "openSettings"
   | "openHelp"
@@ -36,6 +37,9 @@ export type CommandId =
   | "endSession"
   | "editResultTags"
   | "editDefaultTags"
+  | "createCustomText"
+  | "toggleQuoteFavorite"
+  | "testFavoriteQuotesOnly"
   | "tagResultDaily"
   | "tagResultWarmup"
   | "filterHistoryWords"
@@ -102,6 +106,13 @@ export const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
     group: "navigation",
     keywords: ["labels"],
     keyHint: "#",
+  },
+  {
+    id: "openLibrary",
+    title: "Open library",
+    group: "navigation",
+    keywords: ["custom texts quotes favorites"],
+    keyHint: "l",
   },
   {
     id: "openSessions",
@@ -308,6 +319,28 @@ export const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
     title: "Edit default tags",
     group: "tags",
     keywords: ["quick tags defaults"],
+  },
+  {
+    id: "createCustomText",
+    title: "Create custom text",
+    group: "library",
+    keywords: ["saved custom practice text"],
+    contextual: true,
+  },
+  {
+    id: "toggleQuoteFavorite",
+    title: "Toggle quote favorite",
+    group: "library",
+    keywords: ["favorite current quote save remove"],
+    keyHint: "f",
+    contextual: true,
+  },
+  {
+    id: "testFavoriteQuotesOnly",
+    title: "Test favorite quotes",
+    group: "library",
+    keywords: ["favorite quote pool random"],
+    contextual: true,
   },
   {
     id: "tagResultDaily",

@@ -47,6 +47,8 @@ import {
   refreshTags,
   tickAppState,
   type TuiAppState,
+  type TuiContentStore,
+  type TuiFavoriteQuoteSummary,
   type TuiHistoryStore,
   type TuiSessionStore,
   type TuiTagStore,
@@ -233,6 +235,7 @@ async function runInteractive(
     loadStats: () => loadStatsSnapshot(resultStore, dataPaths.databasePath),
     historyStore: createHistoryStore(resultStore, dataPaths.dataDir),
     tagStore: createTagStore(resultStore),
+    contentStore: createContentStore(resultStore),
     sessionStore: createSessionStore(resultStore),
   });
   let savedResultId: string | null = null;
@@ -514,6 +517,60 @@ function createTagStore(store: ResultStore | null): TuiTagStore | undefined {
     renameTag: (oldName, newName) => store.renameTag(oldName, newName),
     deleteTag: (name) => store.deleteTag(name),
   };
+}
+
+function createContentStore(
+  store: ResultStore | null,
+): TuiContentStore | undefined {
+  if (store === null) return undefined;
+  return {
+    listCustomTexts: (limit) => store.listCustomTexts(limit),
+    saveCustomText: (input) => store.saveCustomText(input),
+    getCustomText: (idOrName) => store.getCustomText(idOrName),
+    deleteCustomText: (idOrName) => store.deleteCustomText(idOrName),
+    listFavoriteQuotes: async (language) =>
+      await favoriteQuoteSummaries(store, language),
+    favoriteQuote: (language, quoteId) =>
+      store.favoriteQuote(language, quoteId),
+    unfavoriteQuote: (language, quoteId) =>
+      store.unfavoriteQuote(language, quoteId),
+    isFavoriteQuote: (language, quoteId) =>
+      store.isFavoriteQuote(language, quoteId),
+  };
+}
+
+async function favoriteQuoteSummaries(
+  store: ResultStore,
+  language?: string,
+): Promise<TuiFavoriteQuoteSummary[]> {
+  const favorites = store.listFavoriteQuotes(language);
+  const quoteAssets = new Map<string, QuoteAsset[] | null>();
+  await Promise.all(
+    [...new Set(favorites.map((favorite) => favorite.language))].map(
+      async (favoriteLanguage) => {
+        try {
+          quoteAssets.set(
+            favoriteLanguage,
+            (await loadQuotes(favoriteLanguage)).quotes,
+          );
+        } catch {
+          quoteAssets.set(favoriteLanguage, null);
+        }
+      },
+    ),
+  );
+  return favorites.map((favorite) => {
+    const quotes = quoteAssets.get(favorite.language) ?? null;
+    const quote =
+      quotes?.find((candidate) => candidate.id === favorite.quoteId) ?? null;
+    return {
+      ...favorite,
+      source: quote?.source ?? null,
+      length: quote?.length ?? null,
+      preview: quote?.text ?? null,
+      missing: quote === null,
+    };
+  });
 }
 
 function createSessionStore(

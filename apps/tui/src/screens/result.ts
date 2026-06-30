@@ -12,6 +12,8 @@ export type ResultScreenState = {
   tagStatus?: string | null;
   sessionSummary?: SessionSummary | null;
   sessionActive?: boolean;
+  quoteFavoriteAvailable?: boolean;
+  quoteFavorited?: boolean;
 };
 
 export function renderResultScreen(
@@ -36,18 +38,29 @@ export function renderResultScreen(
           resultFooter(
             state.tagsAvailable === true,
             state.sessionActive === true,
+            state.quoteFavoriteAvailable === true,
+            state.quoteFavorited === true,
           ),
         ];
 
   return renderScreen(lines, options);
 }
 
-function resultFooter(tagsAvailable: boolean, sessionActive: boolean): string {
+function resultFooter(
+  tagsAvailable: boolean,
+  sessionActive: boolean,
+  quoteFavoriteAvailable: boolean,
+  quoteFavorited: boolean,
+): string {
   return [
     "c continue",
     "enter/tab redo",
     sessionActive ? "s summary" : "s stats",
     "h history",
+    "l library",
+    ...(quoteFavoriteAvailable
+      ? [quoteFavorited ? "f unfavorite" : "f favorite"]
+      : []),
     ...(tagsAvailable
       ? ["p practice", "# tags", "d delete", "e export", "v replay"]
       : []),
