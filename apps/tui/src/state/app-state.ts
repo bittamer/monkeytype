@@ -11,6 +11,7 @@ import type {
   FavoriteQuote,
   LocalStats,
   PersonalBest,
+  ResultExportFormat,
   ResultFilter,
   ResultSearchOptions,
   ResultSort,
@@ -103,12 +104,14 @@ export type TuiAppState = {
   contentSeed: number;
   resolveEngineOptions?: TuiEngineOptionsResolver;
   loadStats?: TuiStatsLoader;
+  exportStats?: TuiStatsExporter;
   historyStore?: TuiHistoryStore;
   tagStore?: TuiTagStore;
   contentStore?: TuiContentStore;
   sessionStore?: TuiSessionStore;
   statsChartMode: TuiStatsChartMode;
   statsTab: TuiStatsTab;
+  statsStatus: string | null;
 };
 
 export type TuiEngineOptionsReason = "continue" | "config";
@@ -137,6 +140,7 @@ export type TuiStatsSnapshot = {
 };
 
 export type TuiStatsLoader = () => TuiStatsSnapshot | null;
+export type TuiStatsExporter = () => Promise<TuiHistoryExportResult>;
 
 export type TuiHistoryState = {
   filterText: string;
@@ -167,6 +171,7 @@ export type TuiHistoryStore = {
   getPracticeWords?: (id: string) => string[];
   exportResults?: (
     options: ResultSearchOptions,
+    format?: ResultExportFormat,
   ) => Promise<TuiHistoryExportResult>;
 };
 
@@ -289,6 +294,7 @@ export function createAppState(
   options: {
     resolveEngineOptions?: TuiEngineOptionsResolver;
     loadStats?: TuiStatsLoader;
+    exportStats?: TuiStatsExporter;
     historyStore?: TuiHistoryStore;
     tagStore?: TuiTagStore;
     contentStore?: TuiContentStore;
@@ -319,12 +325,14 @@ export function createAppState(
     contentSeed: 0,
     resolveEngineOptions: options.resolveEngineOptions,
     loadStats: options.loadStats,
+    exportStats: options.exportStats,
     historyStore: options.historyStore,
     tagStore: options.tagStore,
     contentStore: options.contentStore,
     sessionStore: options.sessionStore,
     statsChartMode: "both",
     statsTab: "overview",
+    statsStatus: null,
   };
 }
 
@@ -2280,6 +2288,12 @@ async function applyHistoryKey(
     case "e":
       await exportSelectedHistoryResult(state);
       return false;
+    case "o":
+      await exportHistoryResults(state, "json");
+      return false;
+    case "c":
+      await exportHistoryResults(state, "csv");
+      return false;
     case "m":
       goHome(state);
       return false;
@@ -2560,6 +2574,9 @@ async function applyStatsKey(
       return false;
     case "c":
       await continueAppState(state, now);
+      return false;
+    case "e":
+      await exportStatsSummary(state);
       return false;
     case "m":
       goHome(state);
@@ -3288,7 +3305,15 @@ async function runCommandById(
       break;
     case "exportHistory":
       closePaletteIfOpen(state);
-      await exportHistoryResults(state);
+      await exportHistoryResults(state, "json");
+      break;
+    case "exportHistoryCsv":
+      closePaletteIfOpen(state);
+      await exportHistoryResults(state, "csv");
+      break;
+    case "exportStatsSummary":
+      closePaletteIfOpen(state);
+      await exportStatsSummary(state);
       break;
     case "exportSelectedResult":
       closePaletteIfOpen(state);
@@ -3428,23 +3453,45 @@ function setTheme(state: TuiAppState, theme: string): void {
   closePaletteIfOpen(state);
 }
 
-async function exportHistoryResults(state: TuiAppState): Promise<void> {
+async function exportHistoryResults(
+  state: TuiAppState,
+  format: ResultExportFormat = "json",
+): Promise<void> {
   if (state.historyStore?.exportResults === undefined) {
     state.history = { ...state.history, status: "history export unavailable" };
     openHistory(state);
     return;
   }
-  const exported = await state.historyStore.exportResults({
-    ...state.history.filter,
-    sort: state.history.sort,
-  });
+  const exported = await state.historyStore.exportResults(
+    {
+      ...state.history.filter,
+      sort: state.history.sort,
+    },
+    format,
+  );
   state.history = {
     ...state.history,
     status: exported.ok
-      ? `exported ${exported.path} ${exported.bytes} bytes`
+      ? `exported ${format} ${exported.path} ${exported.bytes} bytes`
       : exported.error,
   };
   openHistory(state);
+}
+
+async function exportStatsSummary(state: TuiAppState): Promise<void> {
+  if (state.exportStats === undefined) {
+    state.statsStatus = "stats export unavailable";
+    if (state.screen !== "stats")
+      openStats(state, normalizeHomeScreen(state.screen));
+    return;
+  }
+  const exported = await state.exportStats();
+  const status = exported.ok
+    ? `exported stats ${exported.path} ${exported.bytes} bytes`
+    : exported.error;
+  state.statsStatus = status;
+  if (state.screen !== "stats")
+    openStats(state, normalizeHomeScreen(state.screen));
 }
 
 async function exportCommandTargetResult(state: TuiAppState): Promise<void> {
@@ -3592,7 +3639,10 @@ function commandEnabled(state: TuiAppState, id: CommandId): boolean {
         state.config.practiceMissed
       );
     case "exportHistory":
+    case "exportHistoryCsv":
       return state.historyStore?.exportResults !== undefined;
+    case "exportStatsSummary":
+      return state.exportStats !== undefined;
     case "exportSelectedResult":
     case "deleteSelectedResult":
       return (

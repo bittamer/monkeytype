@@ -6,7 +6,10 @@ import {
   quoteLanguageFromLanguage,
   type QuoteAsset,
 } from "@monkeytype/terminal-assets";
-import type { ResultStore } from "@monkeytype/local-user-data";
+import type {
+  ResultExportFormat,
+  ResultStore,
+} from "@monkeytype/local-user-data";
 import {
   wordsFromText,
   type CoreConfigInput,
@@ -40,6 +43,11 @@ export type ParsedTuiArgs = {
   xp: boolean;
   weakSpots: boolean;
   replayResultId?: string;
+  exportHistory: boolean;
+  exportResultId?: string;
+  exportStats: boolean;
+  exportFormat: ResultExportFormat;
+  exportOutputPath?: string;
   listCustomTexts: boolean;
   deleteCustomTextName?: string;
   customTextFile?: string;
@@ -78,6 +86,9 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
     activity: false,
     xp: false,
     weakSpots: false,
+    exportHistory: false,
+    exportStats: false,
+    exportFormat: "json",
     listCustomTexts: false,
     favoriteQuotes: false,
     showConfig: false,
@@ -142,6 +153,24 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
         break;
       case "--replay":
         parsed.replayResultId = readRequiredValue(arg, next);
+        index++;
+        break;
+      case "--export-history":
+        parsed.exportHistory = true;
+        break;
+      case "--export-result":
+        parsed.exportResultId = readRequiredValue(arg, next);
+        index++;
+        break;
+      case "--export-stats":
+        parsed.exportStats = true;
+        break;
+      case "--export-format":
+        parsed.exportFormat = readExportFormat(next);
+        index++;
+        break;
+      case "--export-output":
+        parsed.exportOutputPath = readRequiredValue(arg, next);
         index++;
         break;
       case "--list-custom-texts":
@@ -299,8 +328,49 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
   if (parsed.noConfig && parsed.saveConfig) {
     throw new CliArgumentError("--no-config cannot be used with --save-config");
   }
+  const exportActions = [
+    parsed.exportHistory,
+    parsed.exportResultId !== undefined,
+    parsed.exportStats,
+  ].filter(Boolean).length;
+  if (exportActions > 1) {
+    throw new CliArgumentError("Only one data export action can be used");
+  }
+  if (exportActions > 0 && hasNonExportAction(parsed)) {
+    throw new CliArgumentError(
+      "Data export actions cannot be combined with other actions",
+    );
+  }
+  if (
+    exportActions === 0 &&
+    (parsed.exportOutputPath !== undefined || parsed.exportFormat !== "json")
+  ) {
+    throw new CliArgumentError(
+      "--export-format and --export-output require a data export action",
+    );
+  }
 
   return parsed;
+}
+
+function hasNonExportAction(parsed: ParsedTuiArgs): boolean {
+  return (
+    parsed.resultId !== undefined ||
+    parsed.activity ||
+    parsed.xp ||
+    parsed.weakSpots ||
+    parsed.replayResultId !== undefined ||
+    parsed.listCustomTexts ||
+    parsed.deleteCustomTextName !== undefined ||
+    parsed.saveCustomTextName !== undefined ||
+    parsed.favoriteQuoteId !== undefined ||
+    parsed.unfavoriteQuoteId !== undefined ||
+    parsed.favoriteQuotes ||
+    parsed.exportConfigPath !== undefined ||
+    parsed.importConfigPath !== undefined ||
+    parsed.showConfig ||
+    parsed.saveConfig
+  );
 }
 
 export function applyCliOverrides(
@@ -509,6 +579,12 @@ function readColorMode(value: string | undefined): ColorMode {
     return colorMode;
   }
   throw new CliArgumentError(`Invalid color mode: ${colorMode}`);
+}
+
+function readExportFormat(value: string | undefined): ResultExportFormat {
+  const format = readRequiredValue("--export-format", value);
+  if (format === "json" || format === "csv") return format;
+  throw new CliArgumentError(`Invalid export format: ${format}`);
 }
 
 function readTags(value: string): string[] {

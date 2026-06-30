@@ -51,6 +51,7 @@ import {
   type TuiFavoriteQuoteSummary,
   type TuiHistoryStore,
   type TuiSessionStore,
+  type TuiStatsExporter,
   type TuiTagStore,
   type TuiStatsSnapshot,
 } from "../state/app-state.js";
@@ -93,13 +94,15 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
       return;
     }
 
+    const dataExport = hasDataExportAction(parsed);
     if (
-      parsed.history ||
-      parsed.resultId !== undefined ||
-      parsed.activity ||
-      parsed.xp ||
-      parsed.weakSpots ||
-      parsed.replayResultId !== undefined
+      !dataExport &&
+      (parsed.history ||
+        parsed.resultId !== undefined ||
+        parsed.activity ||
+        parsed.xp ||
+        parsed.weakSpots ||
+        parsed.replayResultId !== undefined)
     ) {
       await renderStoredResults(options, parsed);
       return;
@@ -107,6 +110,7 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
 
     const runtimeConfig = await resolveRuntimeConfig(parsed);
     const config = runtimeConfig.config;
+    if (await runDataExportAction(options, parsed)) return;
     if (await runConfigAction(options, parsed, config, runtimeConfig.path)) {
       return;
     }
@@ -177,6 +181,14 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
   }
 }
 
+function hasDataExportAction(parsed: ParsedTuiArgs): boolean {
+  return (
+    parsed.exportHistory ||
+    parsed.exportResultId !== undefined ||
+    parsed.exportStats
+  );
+}
+
 function helpText(): string {
   return [
     "monkeytype-tui",
@@ -197,6 +209,9 @@ function helpText(): string {
     "  monkeytype-tui --export-config config.json",
     "  monkeytype-tui --import-config config.json",
     "  monkeytype-tui --history --mode words --language english",
+    "  monkeytype-tui --export-history --export-format csv",
+    "  monkeytype-tui --export-result RESULT_ID --export-output result.json",
+    "  monkeytype-tui --export-stats --export-output stats.json",
     "  monkeytype-tui --activity | --xp | --weak-spots | --replay RESULT_ID",
     "  monkeytype-tui --self-test  Render a completed non-interactive smoke test",
     "",
@@ -233,6 +248,7 @@ async function runInteractive(
         resultStore: resultStore ?? undefined,
       }),
     loadStats: () => loadStatsSnapshot(resultStore, dataPaths.databasePath),
+    exportStats: createStatsExporter(resultStore, dataPaths.dataDir),
     historyStore: createHistoryStore(resultStore, dataPaths.dataDir),
     tagStore: createTagStore(resultStore),
     contentStore: createContentStore(resultStore),
@@ -487,12 +503,12 @@ function createHistoryStore(
       }
       return { ok: true, path: exportPath, bytes: Buffer.byteLength(body) };
     },
-    exportResults: async (filter) => {
-      const body = `${store.exportResults(filter, "json")}\n`;
+    exportResults: async (filter, format = "json") => {
+      const body = store.exportResults(filter, format);
       const exportsDir = path.join(dataDir, "exports");
       const exportPath = path.join(
         exportsDir,
-        `history-${safeFilePart(new Date().toISOString())}.json`,
+        `history-${safeFilePart(new Date().toISOString())}.${format}`,
       );
       try {
         await mkdir(exportsDir, { recursive: true });
@@ -505,6 +521,47 @@ function createHistoryStore(
       }
       return { ok: true, path: exportPath, bytes: Buffer.byteLength(body) };
     },
+  };
+}
+
+function createStatsExporter(
+  store: ResultStore | null,
+  dataDir: string,
+): TuiStatsExporter | undefined {
+  if (store === null) return undefined;
+  return async () => {
+    const body = `${JSON.stringify(statsSummaryExport(store), null, 2)}\n`;
+    const exportsDir = path.join(dataDir, "exports");
+    const exportPath = path.join(
+      exportsDir,
+      `stats-${safeFilePart(new Date().toISOString())}.json`,
+    );
+    try {
+      await mkdir(exportsDir, { recursive: true });
+      await writeFile(exportPath, body, "utf8");
+    } catch (error) {
+      return {
+        ok: false,
+        error: `export failed: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+    return { ok: true, path: exportPath, bytes: Buffer.byteLength(body) };
+  };
+}
+
+function statsSummaryExport(store: ResultStore): Record<string, unknown> {
+  return {
+    app: "monkeytype-tui",
+    schemaVersion: 1,
+    exportedAt: new Date().toISOString(),
+    local: store.getLocalStats(),
+    aggregate: store.getAggregateStats(),
+    personalBests: store.listPersonalBests(),
+    activityDays: store.listActivityDays(366),
+    weakWords: store.getWeakWords(50),
+    wpmHistory: store.listWpmHistory(),
+    wpmDistribution: store.getWpmDistribution({}, 10),
+    tagSummaries: store.getTagSummaries(),
   };
 }
 
@@ -747,6 +804,96 @@ async function runLocalDataAction(
   }
 
   return false;
+}
+
+async function runDataExportAction(
+  options: SpikeTuiOptions,
+  parsed: ParsedTuiArgs,
+): Promise<boolean> {
+  if (
+    !parsed.exportHistory &&
+    parsed.exportResultId === undefined &&
+    !parsed.exportStats
+  ) {
+    return false;
+  }
+
+  if (
+    parsed.exportFormat !== "json" &&
+    (parsed.exportResultId !== undefined || parsed.exportStats)
+  ) {
+    throw new CliArgumentError(
+      "Only history export supports --export-format csv",
+    );
+  }
+
+  const store = await openResultStore();
+  try {
+    if (parsed.exportHistory) {
+      const body = store.exportResults(
+        historyFilterFromArgs(parsed),
+        parsed.exportFormat,
+      );
+      const exportPath = await writeCliExport(
+        parsed.exportOutputPath,
+        `history-${safeFilePart(new Date(options.now()).toISOString())}.${parsed.exportFormat}`,
+        body,
+      );
+      options.stdout.write(`History exported: ${exportPath}\n`);
+      return true;
+    }
+
+    if (parsed.exportResultId !== undefined) {
+      const result = store.getResult(parsed.exportResultId);
+      if (result === null) {
+        throw new CliArgumentError(
+          `Result not found: ${parsed.exportResultId}`,
+        );
+      }
+      const body = `${JSON.stringify(result, null, 2)}\n`;
+      const exportPath = await writeCliExport(
+        parsed.exportOutputPath,
+        `result-${safeFilePart(parsed.exportResultId)}.json`,
+        body,
+      );
+      options.stdout.write(`Result exported: ${exportPath}\n`);
+      return true;
+    }
+
+    const body = `${JSON.stringify(statsSummaryExport(store), null, 2)}\n`;
+    const exportPath = await writeCliExport(
+      parsed.exportOutputPath,
+      `stats-${safeFilePart(new Date(options.now()).toISOString())}.json`,
+      body,
+    );
+    options.stdout.write(`Stats exported: ${exportPath}\n`);
+    return true;
+  } finally {
+    store.close();
+  }
+}
+
+function historyFilterFromArgs(
+  parsed: ParsedTuiArgs,
+): Parameters<ResultStore["exportResults"]>[0] {
+  return {
+    mode: parsed.overrides.mode,
+    language: parsed.overrides.language,
+    tags: parsed.historyTags,
+    pbOnly: parsed.pbOnly,
+    minWpm: parsed.minWpm,
+  };
+}
+
+async function writeCliExport(
+  requestedPath: string | undefined,
+  defaultName: string,
+  body: string,
+): Promise<string> {
+  const exportPath = path.resolve(requestedPath ?? defaultName);
+  await mkdir(path.dirname(exportPath), { recursive: true });
+  await writeFile(exportPath, body, "utf8");
+  return exportPath;
 }
 
 async function runConfigAction(

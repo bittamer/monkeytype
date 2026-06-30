@@ -317,6 +317,37 @@ describe("TUI asset options", () => {
     expect(parseTuiArgs(["--replay", "result-1"])).toMatchObject({
       replayResultId: "result-1",
     });
+    expect(
+      parseTuiArgs([
+        "--export-history",
+        "--export-format",
+        "csv",
+        "--export-output",
+        "history.csv",
+      ]),
+    ).toMatchObject({
+      exportHistory: true,
+      exportFormat: "csv",
+      exportOutputPath: "history.csv",
+    });
+    expect(parseTuiArgs(["--export-result", "result-1"])).toMatchObject({
+      exportResultId: "result-1",
+    });
+    expect(parseTuiArgs(["--export-stats"])).toMatchObject({
+      exportStats: true,
+    });
+    expect(() => parseTuiArgs(["--export-history", "--export-stats"])).toThrow(
+      "Only one data export action can be used",
+    );
+    expect(() =>
+      parseTuiArgs(["--export-history", "--export-config", "out.json"]),
+    ).toThrow("Data export actions cannot be combined with other actions");
+    expect(() =>
+      parseTuiArgs(["--export-history", "--list-custom-texts"]),
+    ).toThrow("Data export actions cannot be combined with other actions");
+    expect(() => parseTuiArgs(["--export-format", "xml"])).toThrow(
+      "Invalid export format: xml",
+    );
     expect(() => parseTuiArgs(["--funbox", "mirror"])).toThrow(
       "Unsupported terminal funbox: mirror",
     );
@@ -1058,6 +1089,99 @@ describe("TUI asset options", () => {
     expect(detailOut.output()).toContain("pb yes");
     expect(detailOut.output()).toContain("duration 30.00s");
     expect(detailOut.output()).toContain("terminal xterm-256color 100x40");
+  });
+
+  it("exports local history, result and stats through the CLI facade", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
+    const exportDir = await mkdtemp(
+      path.join(tmpdir(), "monkeytype-tui-export-"),
+    );
+    const historyJsonPath = path.join(exportDir, "history.json");
+    const historyCsvPath = path.join(exportDir, "history.csv");
+    const resultPath = path.join(exportDir, "result.json");
+    const statsPath = path.join(exportDir, "stats.json");
+    const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
+    process.env["MONKEYTYPE_TUI_DATA_DIR"] = dataDir;
+    const store = await openResultStore({
+      id: fixedIds(["english-words", "spanish-words"]),
+      now: fixedDates(),
+    });
+    store.saveResult(result({ language: "english", wpm: 70 }), {
+      tags: ["daily", "comma,tag"],
+    });
+    store.saveResult(result({ language: "spanish", wpm: 80 }));
+    store.close();
+
+    try {
+      await runSpikeTui({
+        argv: [
+          "--export-history",
+          "--mode",
+          "words",
+          "--language",
+          "english",
+          "--tag",
+          "daily",
+          "--export-output",
+          historyJsonPath,
+        ],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: createBufferedStream(),
+        stderr: createBufferedStream(),
+        now: () => 0,
+      });
+      await runSpikeTui({
+        argv: [
+          "--export-history",
+          "--export-format",
+          "csv",
+          "--export-output",
+          historyCsvPath,
+        ],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: createBufferedStream(),
+        stderr: createBufferedStream(),
+        now: () => 0,
+      });
+      await runSpikeTui({
+        argv: [
+          "--export-result",
+          "english-words",
+          "--export-output",
+          resultPath,
+        ],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: createBufferedStream(),
+        stderr: createBufferedStream(),
+        now: () => 0,
+      });
+      await runSpikeTui({
+        argv: ["--export-stats", "--export-output", statsPath],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: createBufferedStream(),
+        stderr: createBufferedStream(),
+        now: () => 0,
+      });
+    } finally {
+      if (oldDataDir === undefined) {
+        delete process.env["MONKEYTYPE_TUI_DATA_DIR"];
+      } else {
+        process.env["MONKEYTYPE_TUI_DATA_DIR"] = oldDataDir;
+      }
+    }
+
+    const historyJson = await readFile(historyJsonPath, "utf8");
+    const historyCsv = await readFile(historyCsvPath, "utf8");
+    const resultJson = await readFile(resultPath, "utf8");
+    const statsJson = await readFile(statsPath, "utf8");
+
+    expect(historyJson).toContain("english-words");
+    expect(historyJson).not.toContain("spanish-words");
+    expect(historyCsv).toContain("id,createdAt,mode");
+    expect(historyCsv).toContain('"comma,tag daily"');
+    expect(resultJson).toContain('"id": "english-words"');
+    expect(statsJson).toContain('"app": "monkeytype-tui"');
+    expect(statsJson).toContain('"totalTests": 2');
   });
 
   it("renders local activity, XP, weak spots and replay", async () => {

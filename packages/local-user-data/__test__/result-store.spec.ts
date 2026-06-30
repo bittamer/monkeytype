@@ -667,7 +667,8 @@ describe("result store", () => {
         tags: ["daily", "needs,escape"],
       },
     );
-    store.saveResult(result({ wpm: 90 }), { tags: ["other"] });
+    store.saveResult(result({ wpm: 90 }), { tags: ["daily"] });
+    store.saveResult(result({ wpm: 95 }), { tags: ["other"] });
 
     const exportedJson = JSON.parse(store.exportResults({ tag: "daily" }));
     expect(exportedJson).toEqual([
@@ -678,8 +679,17 @@ describe("result store", () => {
         tags: ["daily", "needs,escape"],
         terminal: 'term,"one"',
       }),
+      expect.objectContaining({
+        id: "result-2",
+        wpm: 90,
+      }),
     ]);
     expect(exportedJson[0]).not.toHaveProperty("chartData");
+    expect(
+      JSON.parse(store.exportResults({ tag: "daily", sort: "wpmDesc" })).map(
+        (item: { id: string }) => item.id,
+      ),
+    ).toEqual(["result-2", "result-1"]);
 
     const exportedCsv = store.exportResults({ tag: "daily" }, "csv");
     expect(exportedCsv).toContain(

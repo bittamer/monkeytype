@@ -30,6 +30,8 @@ export type CommandId =
   | "theme9009"
   | "restart"
   | "exportHistory"
+  | "exportHistoryCsv"
+  | "exportStatsSummary"
   | "exportSelectedResult"
   | "deleteSelectedResult"
   | "createFreeSession"
@@ -264,9 +266,21 @@ export const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
   },
   {
     id: "exportHistory",
-    title: "Export filtered history",
+    title: "Export filtered history JSON",
     group: "history",
     keywords: ["export all results json"],
+  },
+  {
+    id: "exportHistoryCsv",
+    title: "Export filtered history CSV",
+    group: "history",
+    keywords: ["export all results csv spreadsheet"],
+  },
+  {
+    id: "exportStatsSummary",
+    title: "Export stats summary",
+    group: "stats",
+    keywords: ["export statistics json"],
   },
   {
     id: "exportSelectedResult",

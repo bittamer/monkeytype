@@ -68,6 +68,8 @@ export function renderHistoryScreen(
             { key: "x", label: "clear" },
             { key: "d", label: "delete" },
             { key: "e", label: "export" },
+            { key: "o", label: "json" },
+            { key: "c", label: "csv" },
             { key: "esc", label: "back" },
           ],
       options,

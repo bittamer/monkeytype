@@ -56,6 +56,7 @@ export function renderStatsScreen(
   chartMode: TuiStatsChartMode,
   tab: TuiStatsTab,
   config: TuiConfig,
+  status: string | null,
   options: RenderOptions,
 ): string {
   const lines = [colorize("Monkeytype TUI", "main", options), "Stats", ""];
@@ -69,11 +70,18 @@ export function renderStatsScreen(
   } else {
     const activeTab = STATS_TABS.includes(tab) ? tab : "overview";
     lines.push(renderStatsTabHeader(activeTab, options), "");
+    if (status !== null) {
+      lines.push(colorize(status, "sub", options), "");
+    }
     lines.push(...renderStatsTab(stats, chartMode, activeTab, options));
   }
 
   if (result !== null) {
     lines.push("", "last result", ...renderLastResult(result));
+  }
+
+  if (status !== null && stats === null) {
+    lines.push("", colorize(status, "sub", options));
   }
 
   lines.push("", renderFooter(footerActions(), options));
@@ -739,6 +747,7 @@ function footerActions(): { key: string; label: string }[] {
     { key: "1-7", label: "tab" },
     { key: "h/l", label: "move" },
     { key: "a", label: "chart" },
+    { key: "e", label: "export" },
     { key: "c", label: "continue" },
     { key: "t", label: "test" },
     { key: "m", label: "menu" },

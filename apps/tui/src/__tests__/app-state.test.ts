@@ -437,6 +437,7 @@ describe("TUI app state", () => {
 
   it("runs expanded command palette commands without stacking stats loops", async () => {
     const exports: unknown[] = [];
+    let statsExports = 0;
     const state = createAppState(
       {
         words: ["one"],
@@ -446,10 +447,18 @@ describe("TUI app state", () => {
       {
         historyStore: {
           ...historyStore([]),
-          exportResults: async (options) => {
-            exports.push(options);
-            return { ok: true, path: "/tmp/history.json", bytes: 12 };
+          exportResults: async (options, format = "json") => {
+            exports.push({ options, format });
+            return {
+              ok: true,
+              path: `/tmp/history.${format}`,
+              bytes: 12,
+            };
           },
+        },
+        exportStats: async () => {
+          statsExports += 1;
+          return { ok: true, path: "/tmp/stats.json", bytes: 34 };
         },
       },
     );
@@ -472,14 +481,59 @@ describe("TUI app state", () => {
     await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 5 });
     await dispatchTerminalEvent(state, {
       type: "insert",
-      text: "export filtered",
+      text: "export filtered history json",
       now: 6,
     });
     await dispatchTerminalEvent(state, { type: "submit", now: 7 });
 
     expect(state.screen).toBe("history");
     expect(state.history.status).toContain("/tmp/history.json");
-    expect(exports).toEqual([{ sort: "newest" }]);
+    expect(exports).toEqual([{ options: { sort: "newest" }, format: "json" }]);
+
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "c",
+      now: 8,
+    });
+    expect(state.history.status).toContain("/tmp/history.csv");
+    expect(exports).toContainEqual({
+      options: { sort: "newest" },
+      format: "csv",
+    });
+
+    await dispatchTerminalEvent(state, {
+      type: "openCommandPalette",
+      now: 12,
+    });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "export filtered history csv",
+      now: 13,
+    });
+    await dispatchTerminalEvent(state, { type: "submit", now: 14 });
+    expect(state.history.status).toContain("/tmp/history.csv");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "m", now: 15 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "s", now: 16 });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "e",
+      now: 17,
+    });
+    expect(state.statsStatus).toContain("/tmp/stats.json");
+    expect(statsExports).toBe(1);
+
+    await dispatchTerminalEvent(state, {
+      type: "openCommandPalette",
+      now: 18,
+    });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "export stats summary",
+      now: 19,
+    });
+    await dispatchTerminalEvent(state, { type: "submit", now: 20 });
+    expect(statsExports).toBe(2);
   });
 
   it("exposes contextual command palette actions for history details", async () => {

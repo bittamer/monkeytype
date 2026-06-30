@@ -48,6 +48,7 @@ export function renderApp(state: TuiAppState, options: RenderOptions): string {
         state.statsChartMode,
         state.statsTab,
         state.config,
+        state.statsStatus,
         options,
       );
     case "history":

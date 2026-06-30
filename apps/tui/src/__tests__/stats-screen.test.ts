@@ -21,10 +21,18 @@ describe("TUI stats screen", () => {
   it("renders all rich stats tabs with data", () => {
     for (const tab of TABS) {
       const rendered = stripAnsi(
-        renderStatsScreen(snapshot(), null, "both", tab, defaultTuiConfig, {
-          columns: 96,
-          color: false,
-        }),
+        renderStatsScreen(
+          snapshot(),
+          null,
+          "both",
+          tab,
+          defaultTuiConfig,
+          null,
+          {
+            columns: 96,
+            color: false,
+          },
+        ),
       );
 
       expect(rendered).toContain("Stats");
@@ -49,6 +57,7 @@ describe("TUI stats screen", () => {
           "both",
           tab,
           defaultTuiConfig,
+          null,
           {
             columns: 72,
             color: false,
@@ -64,11 +73,19 @@ describe("TUI stats screen", () => {
   it("fits narrow stats output", () => {
     for (const tab of TABS) {
       const lines = stripAnsi(
-        renderStatsScreen(snapshot(), null, "both", tab, defaultTuiConfig, {
-          columns: 30,
-          rows: 60,
-          color: false,
-        }),
+        renderStatsScreen(
+          snapshot(),
+          null,
+          "both",
+          tab,
+          defaultTuiConfig,
+          null,
+          {
+            columns: 30,
+            rows: 60,
+            color: false,
+          },
+        ),
       ).split("\n");
 
       expect(lines.every((line) => cellWidth(line) <= 30)).toBe(true);
@@ -84,6 +101,7 @@ describe("TUI stats screen", () => {
           "both",
           "compare",
           defaultTuiConfig,
+          "exported stats /tmp/stats.json 10 bytes",
           {
             columns,
             color: false,
@@ -92,13 +110,35 @@ describe("TUI stats screen", () => {
       );
 
       expect(rendered).toContain("[7 compare]");
+      expect(rendered).toContain("exported stats");
+      if (columns >= 80) expect(rendered).toContain("e export");
     }
+  });
+
+  it("keeps export status visible in a normal terminal height", () => {
+    const rendered = stripAnsi(
+      renderStatsScreen(
+        snapshot(),
+        null,
+        "both",
+        "overview",
+        defaultTuiConfig,
+        "exported stats /tmp/stats.json 10 bytes",
+        {
+          columns: 80,
+          rows: 24,
+          color: false,
+        },
+      ),
+    );
+
+    expect(rendered).toContain("exported stats /tmp/stats.json");
   });
 });
 
 function renderedTab(tab: TuiStatsTab): string {
   return stripAnsi(
-    renderStatsScreen(snapshot(), null, "both", tab, defaultTuiConfig, {
+    renderStatsScreen(snapshot(), null, "both", tab, defaultTuiConfig, null, {
       columns: 96,
       color: false,
     }),

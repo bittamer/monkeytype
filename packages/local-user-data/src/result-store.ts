@@ -903,10 +903,11 @@ export class ResultStore {
   }
 
   public exportResults(
-    filter: ResultFilter = {},
+    filter: ResultSearchOptions = {},
     format: ResultExportFormat = "json",
   ): string {
-    const results = selectSavedResults(this.db, filter, "oldest");
+    const { sort = "oldest", ...exportFilter } = filter;
+    const results = selectSavedResults(this.db, exportFilter, sort);
     if (format === "csv") return exportResultsCsv(results);
     return `${JSON.stringify(results.map(savedResultToExport), null, 2)}\n`;
   }
