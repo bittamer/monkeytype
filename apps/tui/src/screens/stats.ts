@@ -1,13 +1,25 @@
 import type { TypingResult } from "@monkeytype/typing-core";
+import type { WpmHistoryPoint } from "@monkeytype/local-user-data";
 import type { TuiConfig } from "../config.js";
 import { colorize } from "../spike/ansi.js";
-import type { TuiStatsSnapshot } from "../state/app-state.js";
+import type {
+  TuiStatsChartMode,
+  TuiStatsSnapshot,
+} from "../state/app-state.js";
 import { renderScreen } from "./layout.js";
+import {
+  downsampleSeries,
+  renderSparkline,
+  seriesStats,
+} from "./result-chart.js";
 import type { RenderOptions } from "./types.js";
+
+const WPM_AVERAGE_WINDOW = 5;
 
 export function renderStatsScreen(
   stats: TuiStatsSnapshot | null,
   result: TypingResult | null,
+  chartMode: TuiStatsChartMode,
   config: TuiConfig,
   options: RenderOptions,
 ): string {
@@ -23,9 +35,13 @@ export function renderStatsScreen(
     lines.push(
       "all time",
       `  tests ${stats.local.totalTests}  time ${formatDuration(stats.local.totalSeconds)}  xp ${stats.local.totalXp}`,
+      `  wpm ${stats.local.averageWpm.toFixed(2)}  raw ${stats.local.averageRawWpm.toFixed(2)}  best ${stats.local.bestWpm.toFixed(2)}`,
       `  active days ${stats.local.activeDays}  streak ${stats.local.currentStreak}  best ${stats.local.bestStreak}`,
       `  last active ${stats.local.lastActivityDay ?? "none"}`,
       storageLine(stats.storagePath, options),
+      "",
+      "wpm trend",
+      ...renderWpmTrend(stats.wpmHistory, chartMode, options),
       "",
       "personal bests",
       ...listOrNone(
@@ -56,7 +72,7 @@ export function renderStatsScreen(
     lines.push("", "last result", ...renderLastResult(result));
   }
 
-  lines.push("", "c continue  t test  m menu  enter/esc back  q quit");
+  lines.push("", "a chart  c continue  t test  m menu  enter/esc back  q quit");
 
   return renderScreen(lines, options);
 }
@@ -117,6 +133,56 @@ function weakWords(words: TuiStatsSnapshot["weakWords"]): string {
     .slice(0, 5)
     .map((word) => `${word.word}(${word.misses})`)
     .join(" ");
+}
+
+function renderWpmTrend(
+  history: readonly WpmHistoryPoint[],
+  mode: TuiStatsChartMode,
+  options: RenderOptions,
+): string[] {
+  if (history.length === 0) return ["  none yet"];
+  const values = history.map((point) => point.wpm);
+  const average = movingAverage(values, WPM_AVERAGE_WINDOW);
+  const stats = seriesStats(values);
+  const width = chartWidth(options.columns);
+  const lines: string[] = [
+    `  mode ${chartModeName(mode)}  tests ${history.length}  window ${Math.min(WPM_AVERAGE_WINDOW, history.length)}`,
+  ];
+  if (mode === "both" || mode === "raw") {
+    lines.push(
+      `  data ${colorize(renderSparkline(downsampleSeries(values, width)), "main", options)}`,
+    );
+  }
+  if (mode === "both" || mode === "average") {
+    lines.push(
+      `  avg  ${colorize(renderSparkline(downsampleSeries(average, width)), "sub", options)}`,
+    );
+  }
+  lines.push(
+    `  min ${stats.min.toFixed(0)}  avg ${stats.avg.toFixed(0)}  max ${stats.max.toFixed(0)}`,
+  );
+  return lines;
+}
+
+function movingAverage(
+  values: readonly number[],
+  windowSize: number,
+): number[] {
+  return values.map((_, index) => {
+    const start = Math.max(0, index - windowSize + 1);
+    const bucket = values.slice(start, index + 1);
+    return bucket.reduce((total, value) => total + value, 0) / bucket.length;
+  });
+}
+
+function chartModeName(mode: TuiStatsChartMode): string {
+  if (mode === "raw") return "data";
+  if (mode === "average") return "average";
+  return "both";
+}
+
+function chartWidth(columns: number): number {
+  return Math.max(Math.min(Math.floor(columns) - 9, 72), 8);
 }
 
 function storageLine(path: string | null, options: RenderOptions): string {

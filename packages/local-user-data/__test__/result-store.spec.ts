@@ -90,6 +90,26 @@ describe("result store", () => {
       id: "result-2",
       isPb: true,
     });
+    expect(store.getLocalStats()).toMatchObject({
+      totalTests: 2,
+      averageWpm: 85,
+      averageRawWpm: 82,
+      bestWpm: 90,
+    });
+    expect(store.listWpmHistory()).toEqual([
+      {
+        resultId: "result-1",
+        createdAt: "2026-06-23T00:00:00.000Z",
+        wpm: 80,
+        rawWpm: 82,
+      },
+      {
+        resultId: "result-2",
+        createdAt: "2026-06-23T00:00:01.000Z",
+        wpm: 90,
+        rawWpm: 82,
+      },
+    ]);
     expect(store.getResult("result-1")).toMatchObject({
       id: "result-1",
       isPb: false,

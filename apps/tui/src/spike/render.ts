@@ -30,6 +30,7 @@ export function renderApp(state: TuiAppState, options: RenderOptions): string {
       return renderStatsScreen(
         state.stats,
         state.lastResult ?? snapshot.result,
+        state.statsChartMode,
         state.config,
         options,
       );

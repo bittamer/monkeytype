@@ -11,6 +11,7 @@ import type {
   PersonalBest,
   SavedResult,
   WeakWord,
+  WpmHistoryPoint,
 } from "@monkeytype/local-user-data";
 import {
   cloneTuiConfig,
@@ -40,9 +41,11 @@ export type TuiAppState = {
   contentSeed: number;
   resolveEngineOptions?: TuiEngineOptionsResolver;
   loadStats?: TuiStatsLoader;
+  statsChartMode: TuiStatsChartMode;
 };
 
 export type TuiEngineOptionsReason = "continue" | "config";
+export type TuiStatsChartMode = "both" | "raw" | "average";
 
 export type TuiStatsSnapshot = {
   local: LocalStats;
@@ -50,6 +53,7 @@ export type TuiStatsSnapshot = {
   personalBests: PersonalBest[];
   activityDays: ActivityDay[];
   weakWords: WeakWord[];
+  wpmHistory: WpmHistoryPoint[];
   storagePath: string | null;
 };
 
@@ -79,6 +83,7 @@ export function createAppState(
     contentSeed: 0,
     resolveEngineOptions: options.resolveEngineOptions,
     loadStats: options.loadStats,
+    statsChartMode: "both",
   };
 }
 
@@ -426,6 +431,9 @@ async function applyStatsKey(
   now: number,
 ): Promise<boolean> {
   switch (text.toLowerCase()) {
+    case "a":
+      state.statsChartMode = nextStatsChartMode(state.statsChartMode);
+      return false;
     case "t":
       await startTest(state, now);
       return false;
@@ -441,6 +449,12 @@ async function applyStatsKey(
     default:
       return false;
   }
+}
+
+function nextStatsChartMode(mode: TuiStatsChartMode): TuiStatsChartMode {
+  if (mode === "both") return "raw";
+  if (mode === "raw") return "average";
+  return "both";
 }
 
 async function applySettingsKey(

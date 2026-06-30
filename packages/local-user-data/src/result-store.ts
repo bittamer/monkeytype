@@ -78,11 +78,21 @@ export type ActivityDay = {
 export type LocalStats = {
   totalTests: number;
   totalSeconds: number;
+  averageWpm: number;
+  averageRawWpm: number;
+  bestWpm: number;
   totalXp: number;
   activeDays: number;
   currentStreak: number;
   bestStreak: number;
   lastActivityDay: string | null;
+};
+
+export type WpmHistoryPoint = {
+  resultId: string;
+  createdAt: string;
+  wpm: number;
+  rawWpm: number;
 };
 
 export type XpEvent = {
@@ -461,7 +471,10 @@ export class ResultStore {
         `
           SELECT
             count(*) AS total_tests,
-            coalesce(sum(duration_seconds), 0) AS total_seconds
+            coalesce(sum(duration_seconds), 0) AS total_seconds,
+            coalesce(avg(wpm), 0) AS average_wpm,
+            coalesce(avg(raw_wpm), 0) AS average_raw_wpm,
+            coalesce(max(wpm), 0) AS best_wpm
           FROM results
         `,
       )
@@ -482,6 +495,9 @@ export class ResultStore {
     return {
       totalTests: assertNumber(totals["total_tests"]),
       totalSeconds: assertNumber(totals["total_seconds"]),
+      averageWpm: assertNumber(totals["average_wpm"]),
+      averageRawWpm: assertNumber(totals["average_raw_wpm"]),
+      bestWpm: assertNumber(totals["best_wpm"]),
       totalXp: assertNumber(activity["total_xp"]),
       activeDays: assertNumber(activity["active_days"]),
       currentStreak:
@@ -491,6 +507,19 @@ export class ResultStore {
       lastActivityDay:
         streak === undefined ? null : nullableString(streak["last_day"]),
     };
+  }
+
+  public listWpmHistory(): WpmHistoryPoint[] {
+    return this.db
+      .prepare(
+        `
+          SELECT id, created_at, wpm, raw_wpm
+          FROM results
+          ORDER BY created_at ASC, id ASC
+        `,
+      )
+      .all()
+      .map((row) => rowToWpmHistoryPoint(row));
   }
 
   public getReplayEvents(resultId: string): unknown[] {
@@ -1077,6 +1106,16 @@ function rowToActivityDay(row: unknown): ActivityDay {
     testCount: assertNumber(data["test_count"]),
     seconds: assertNumber(data["seconds"]),
     xp: assertNumber(data["xp"]),
+  };
+}
+
+function rowToWpmHistoryPoint(row: unknown): WpmHistoryPoint {
+  const data = row as Record<string, unknown>;
+  return {
+    resultId: assertString(data["id"]),
+    createdAt: assertString(data["created_at"]),
+    wpm: assertNumber(data["wpm"]),
+    rawWpm: assertNumber(data["raw_wpm"]),
   };
 }
 

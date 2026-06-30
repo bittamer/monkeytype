@@ -416,6 +416,7 @@ function loadStatsSnapshot(
       personalBests: store.listPersonalBests(),
       activityDays: store.listActivityDays(3),
       weakWords: store.getWeakWords(5),
+      wpmHistory: store.listWpmHistory(),
       storagePath,
     };
   } catch {

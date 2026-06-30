@@ -357,9 +357,22 @@ describe("TUI app state", () => {
     expect(loads).toBe(2);
     expect(rendered).toContain("all time");
     expect(rendered).toContain("tests 2");
+    expect(rendered).toContain("wpm 65.00  raw 67.00  best 70.00");
+    expect(rendered).toContain("wpm trend");
+    expect(rendered).toContain("mode both");
     expect(rendered).toContain("70.00 wpm");
     expect(rendered).toContain("weak(2)");
     expect(rendered).toContain("/tmp/monkeytype-tui.sqlite");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "a", now: 1 });
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("mode data");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "a", now: 2 });
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("mode average");
   });
 });
 
@@ -580,6 +593,9 @@ function statsSnapshot(totalTests: number): TuiStatsSnapshot {
     local: {
       totalTests,
       totalSeconds: 90,
+      averageWpm: 65,
+      averageRawWpm: 67,
+      bestWpm: 70,
       totalXp: 120,
       activeDays: 2,
       currentStreak: 1,
@@ -617,6 +633,20 @@ function statsSnapshot(totalTests: number): TuiStatsSnapshot {
       },
     ],
     weakWords: [{ word: "weak", misses: 2 }],
+    wpmHistory: [
+      {
+        resultId: "recent-2",
+        createdAt: "2026-06-22T00:00:00.000Z",
+        wpm: 60,
+        rawWpm: 62,
+      },
+      {
+        resultId: "recent-1",
+        createdAt: "2026-06-23T00:00:00.000Z",
+        wpm: 70,
+        rawWpm: 72,
+      },
+    ],
     storagePath: "/tmp/monkeytype-tui.sqlite",
   };
 }
