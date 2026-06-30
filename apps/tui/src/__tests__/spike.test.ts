@@ -7,7 +7,7 @@ import { loadQuotes } from "@monkeytype/terminal-assets";
 import { TypingEngine, type TypingResult } from "@monkeytype/typing-core";
 import { describe, expect, it } from "vitest";
 import { defaultTuiConfig, loadTuiConfig } from "../config.js";
-import { stripAnsi } from "../spike/ansi.js";
+import { resolveColorMode, stripAnsi } from "../spike/ansi.js";
 import {
   parseTuiArgs,
   resolveEngineOptions,
@@ -151,6 +151,44 @@ describe("Phase 0 terminal helpers", () => {
         settings: "ctrl+g",
       }),
     ).toEqual({ type: "openSettings", now: 18 });
+  });
+
+  it("resolves terminal color modes from stream capabilities", () => {
+    expect(
+      resolveColorMode("auto", {
+        color: false,
+        color256: false,
+        colorDepth: 1,
+      }),
+    ).toBe("none");
+    expect(
+      resolveColorMode("auto", {
+        color: true,
+        color256: true,
+        colorDepth: 8,
+      }),
+    ).toBe("256");
+    expect(
+      resolveColorMode("auto", {
+        color: true,
+        color256: true,
+        colorDepth: 24,
+      }),
+    ).toBe("truecolor");
+    expect(
+      resolveColorMode("256", {
+        color: true,
+        color256: false,
+        colorDepth: 8,
+      }),
+    ).toBe("none");
+    expect(
+      resolveColorMode("none", {
+        color: true,
+        color256: true,
+        colorDepth: 24,
+      }),
+    ).toBe("none");
   });
 
   it("segments and measures common Unicode text", () => {
@@ -707,6 +745,38 @@ describe("TUI asset options", () => {
     expect(stdin.wasPaused()).toBe(true);
     expect(stdout.output()).toContain("Dashboard");
     expect(stderr.output()).toBe("");
+  });
+
+  it("cleans up raw mode when interactive startup fails", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
+    const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
+    process.env["MONKEYTYPE_TUI_DATA_DIR"] = dataDir;
+    const stdin = createInteractiveInput("", {
+      resumeError: new Error("resume failed"),
+    });
+    const stdout = createInteractiveOutput();
+
+    try {
+      await expect(
+        runSpikeTui({
+          argv: ["--no-config", "--color-mode", "none"],
+          stdin,
+          stdout,
+          stderr: createBufferedStream(),
+          now: () => 0,
+        }),
+      ).rejects.toThrow("resume failed");
+    } finally {
+      if (oldDataDir === undefined) {
+        delete process.env["MONKEYTYPE_TUI_DATA_DIR"];
+      } else {
+        process.env["MONKEYTYPE_TUI_DATA_DIR"] = oldDataDir;
+      }
+    }
+
+    expect(stdin.rawModes()).toEqual([true, false]);
+    expect(stdin.wasPaused()).toBe(true);
+    expect(stdout.output()).toContain("\u001b[?25h");
   });
 
   it("opens interactive history and quits with q", async () => {
@@ -1432,7 +1502,10 @@ function createBufferedStream(): NodeJS.WriteStream & { output: () => string } {
   } as NodeJS.WriteStream & { output: () => string };
 }
 
-function createInteractiveInput(sequence: string): InteractiveInput {
+function createInteractiveInput(
+  sequence: string,
+  options: { resumeError?: Error } = {},
+): InteractiveInput {
   const stream = new PassThrough() as unknown as InteractiveInput;
   const rawModes: boolean[] = [];
   let paused = false;
@@ -1444,6 +1517,7 @@ function createInteractiveInput(sequence: string): InteractiveInput {
     return stream;
   };
   stream.resume = (): InteractiveInput => {
+    if (options.resumeError !== undefined) throw options.resumeError;
     resume();
     setImmediate(() => {
       for (const key of Array.from(sequence)) {

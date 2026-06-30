@@ -305,10 +305,6 @@ async function runInteractive(
     render();
   };
 
-  readline.emitKeypressEvents(options.stdin);
-  options.stdin.setRawMode(true);
-  options.stdin.resume();
-
   let interval: ReturnType<typeof setInterval> | null = null;
   let handleKeypress:
     | ((sequence: string | undefined, key: readline.Key) => void)
@@ -317,8 +313,13 @@ async function runInteractive(
   let removeSignalHandlers = (): void => undefined;
   let inputQueue: Promise<void> = Promise.resolve();
   let cleanedUp = false;
+  let rawEnabled = false;
 
   try {
+    readline.emitKeypressEvents(options.stdin);
+    options.stdin.setRawMode(true);
+    rawEnabled = true;
+    options.stdin.resume();
     render();
     await new Promise<void>((resolve, reject) => {
       let done = false;
@@ -413,9 +414,25 @@ async function runInteractive(
     if (cleanedUp) return;
     cleanedUp = true;
     if (ownsResultStore) resultStore?.close();
-    options.stdin.setRawMode(false);
-    options.stdin.pause();
-    options.stdout.write(`${ansi.reset}${ansi.showCursor}\n`);
+    if (rawEnabled) {
+      try {
+        options.stdin.setRawMode(false);
+      } catch {
+        // Best-effort cleanup; still pause and restore cursor below.
+      } finally {
+        rawEnabled = false;
+      }
+    }
+    try {
+      options.stdin.pause();
+    } catch {
+      // Best-effort cleanup.
+    }
+    try {
+      options.stdout.write(`${ansi.reset}${ansi.showCursor}\n`);
+    } catch {
+      // Best-effort cleanup.
+    }
   }
 }
 

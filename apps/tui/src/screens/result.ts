@@ -1,7 +1,7 @@
 import type { EngineSnapshot } from "@monkeytype/typing-core";
 import type { SessionSummary } from "@monkeytype/local-user-data";
 import { colorize } from "../spike/ansi.js";
-import { renderScreen } from "./layout.js";
+import { renderScreen, renderScreenWithFooter } from "./layout.js";
 import { renderResultChart } from "./result-chart.js";
 import type { RenderOptions } from "./types.js";
 
@@ -22,28 +22,32 @@ export function renderResultScreen(
   state: ResultScreenState = {},
 ): string {
   const result = snapshot.result;
-  const lines =
-    result === null
-      ? ["Monkeytype TUI", "", "No result yet."]
-      : [
-          colorize("Monkeytype TUI", "main", options),
-          "Result",
-          "",
-          ...resultLines(snapshot, options),
-          "",
-          ...sessionLines(state.sessionSummary, state.sessionActive === true),
-          ...(state.tagStatus === null || state.tagStatus === undefined
-            ? []
-            : [colorize(state.tagStatus, "sub", options), ""]),
-          resultFooter(
-            state.tagsAvailable === true,
-            state.sessionActive === true,
-            state.quoteFavoriteAvailable === true,
-            state.quoteFavorited === true,
-          ),
-        ];
+  if (result === null)
+    return renderScreen(["Monkeytype TUI", "", "No result yet."], options);
 
-  return renderScreen(lines, options);
+  const lines = [
+    colorize("Monkeytype TUI", "main", options),
+    "Result",
+    "",
+    ...resultLines(snapshot, options),
+    "",
+    ...sessionLines(state.sessionSummary, state.sessionActive === true),
+    ...(state.tagStatus === null || state.tagStatus === undefined
+      ? []
+      : [colorize(state.tagStatus, "sub", options), ""]),
+  ];
+
+  return renderScreenWithFooter(
+    lines,
+    resultFooter(
+      state.tagsAvailable === true,
+      state.sessionActive === true,
+      state.quoteFavoriteAvailable === true,
+      state.quoteFavorited === true,
+      options,
+    ),
+    options,
+  );
 }
 
 function resultFooter(
@@ -51,7 +55,16 @@ function resultFooter(
   sessionActive: boolean,
   quoteFavoriteAvailable: boolean,
   quoteFavorited: boolean,
+  options: ResultRenderOptions,
 ): string {
+  if (options.columns < 42) {
+    return [
+      "c continue",
+      "enter redo",
+      sessionActive ? "s summary" : "s stats",
+      "q quit",
+    ].join("  ");
+  }
   return [
     "c continue",
     "enter/tab redo",
@@ -66,6 +79,7 @@ function resultFooter(
       : []),
     ...(sessionActive ? ["x end session"] : []),
     "m menu",
+    "q quit",
     "esc/ctrl+c quit",
   ].join("  ");
 }

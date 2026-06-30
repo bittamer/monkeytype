@@ -1,10 +1,11 @@
 import type { SavedResult } from "@monkeytype/local-user-data";
 import { colorize } from "../spike/ansi.js";
 import type { TuiHistoryState } from "../state/app-state.js";
-import { renderScreen } from "./layout.js";
+import { renderScreenWithFooter } from "./layout.js";
 import { renderResultChart } from "./result-chart.js";
 import type { RenderOptions } from "./types.js";
 import {
+  type FooterAction,
   renderFooter,
   renderSection,
   renderTable,
@@ -53,30 +54,11 @@ export function renderHistoryScreen(
     );
   }
 
-  lines.push(
-    "",
-    renderFooter(
-      history.inputMode === "filter"
-        ? [
-            { key: "enter", label: "apply" },
-            { key: "esc", label: "cancel" },
-          ]
-        : [
-            { key: "j/k", label: "move" },
-            { key: "enter", label: "detail" },
-            { key: "/", label: "filter" },
-            { key: "x", label: "clear" },
-            { key: "d", label: "delete" },
-            { key: "e", label: "export" },
-            { key: "o", label: "json" },
-            { key: "c", label: "csv" },
-            { key: "esc", label: "back" },
-          ],
-      options,
-    ),
+  return renderScreenWithFooter(
+    lines,
+    renderFooter(footerActions(history, options), options),
+    options,
   );
-
-  return renderScreen(lines, options);
 }
 
 export function renderResultDetailScreen(
@@ -119,8 +101,8 @@ export function renderResultDetailScreen(
     lines.push("", colorize(history.status, "sub", options));
   }
 
-  lines.push(
-    "",
+  return renderScreenWithFooter(
+    lines,
     renderFooter(
       [
         { key: "enter", label: "back" },
@@ -133,9 +115,40 @@ export function renderResultDetailScreen(
       ],
       options,
     ),
+    options,
   );
+}
 
-  return renderScreen(lines, options);
+function footerActions(
+  history: TuiHistoryState,
+  options: RenderOptions,
+): FooterAction[] {
+  if (history.inputMode === "filter") {
+    return [
+      { key: "enter", label: "apply" },
+      { key: "esc", label: "cancel" },
+    ];
+  }
+  if (options.columns < 42) {
+    return [
+      { key: "j/k", label: "move" },
+      { key: "enter", label: "detail" },
+      { key: "/", label: "filter" },
+      { key: "q", label: "quit" },
+    ];
+  }
+  return [
+    { key: "j/k", label: "move" },
+    { key: "enter", label: "detail" },
+    { key: "/", label: "filter" },
+    { key: "q", label: "quit" },
+    { key: "x", label: "clear" },
+    { key: "d", label: "delete" },
+    { key: "e", label: "export" },
+    { key: "o", label: "json" },
+    { key: "c", label: "csv" },
+    { key: "esc", label: "back" },
+  ];
 }
 
 function historyRows(

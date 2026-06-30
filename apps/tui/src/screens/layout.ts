@@ -7,6 +7,30 @@ export function renderScreen(lines: string[], options: RenderOptions): string {
   return `${ansi.clear}${background(options)}${fitted.join("\n")}${ansi.reset}`;
 }
 
+export function renderScreenWithFooter(
+  lines: string[],
+  footer: string,
+  options: RenderOptions,
+): string {
+  const rows =
+    options.rows === undefined
+      ? Number.MAX_SAFE_INTEGER
+      : Math.max(Math.floor(options.rows), 1);
+  if (rows === 1) return renderScreen([footer], options);
+  if (rows === 2) {
+    return renderScreen(
+      [...fitScreenLines(lines, { ...options, rows: 1 }), footer],
+      options,
+    );
+  }
+  const bodyRows =
+    rows === Number.MAX_SAFE_INTEGER ? rows : Math.max(rows - 2, 1);
+  return renderScreen(
+    [...fitScreenLines(lines, { ...options, rows: bodyRows }), "", footer],
+    options,
+  );
+}
+
 export function fitScreenLines(
   lines: string[],
   options: RenderOptions,

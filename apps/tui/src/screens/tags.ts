@@ -2,9 +2,10 @@ import { colorize } from "../spike/ansi.js";
 import type { TuiConfig } from "../config.js";
 import type { TuiTagState } from "../state/app-state.js";
 import { formatTagListForEdit } from "../tag-list.js";
-import { renderScreen } from "./layout.js";
+import { renderScreenWithFooter } from "./layout.js";
 import type { RenderOptions } from "./types.js";
 import {
+  type FooterAction,
   renderFooter,
   renderSection,
   renderTable,
@@ -38,27 +39,40 @@ export function renderTagsScreen(
   if (tags.status !== null)
     lines.push("", colorize(tags.status, "sub", options));
 
-  lines.push(
-    "",
-    renderFooter(
-      tags.inputMode === "none"
-        ? [
-            { key: "j/k", label: "move" },
-            { key: "enter", label: "history" },
-            { key: "r", label: "rename" },
-            { key: "d", label: "delete" },
-            { key: "n", label: "defaults" },
-            { key: "esc", label: "back" },
-          ]
-        : [
-            { key: "enter", label: "save" },
-            { key: "esc", label: "cancel" },
-          ],
-      options,
-    ),
+  return renderScreenWithFooter(
+    lines,
+    renderFooter(footerActions(tags, options), options),
+    options,
   );
+}
 
-  return renderScreen(lines, options);
+function footerActions(
+  tags: TuiTagState,
+  options: RenderOptions,
+): FooterAction[] {
+  if (tags.inputMode !== "none") {
+    return [
+      { key: "enter", label: "save" },
+      { key: "esc", label: "cancel" },
+    ];
+  }
+  if (options.columns < 42) {
+    return [
+      { key: "j/k", label: "move" },
+      { key: "enter", label: "hist" },
+      { key: "n", label: "defs" },
+      { key: "q", label: "quit" },
+    ];
+  }
+  return [
+    { key: "j/k", label: "move" },
+    { key: "enter", label: "history" },
+    { key: "r", label: "rename" },
+    { key: "d", label: "delete" },
+    { key: "n", label: "defaults" },
+    { key: "esc", label: "back" },
+    { key: "q", label: "quit" },
+  ];
 }
 
 export function renderTagEditorScreen(
@@ -74,7 +88,10 @@ export function renderTagEditorScreen(
       [truncateMiddle(tags.draft || " ", Math.max(options.columns - 2, 1))],
       options,
     ),
-    "",
+  ];
+
+  return renderScreenWithFooter(
+    lines,
     renderFooter(
       [
         { key: "enter", label: "save" },
@@ -82,9 +99,8 @@ export function renderTagEditorScreen(
       ],
       options,
     ),
-  ];
-
-  return renderScreen(lines, options);
+    options,
+  );
 }
 
 function tagRows(tags: TuiTagState, options: RenderOptions): string[] {

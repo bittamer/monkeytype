@@ -1348,9 +1348,19 @@ async function dispatchCommandPaletteEvent(
   }
   if (event.type !== "insert") return false;
   const key = event.text.toLowerCase();
-  if (state.commandPalette.query.length === 0 && /^[1-9]$/u.test(key)) {
-    await runLegacyPaletteNumber(state, key, event.now);
-    return false;
+  if (state.commandPalette.query.length === 0) {
+    if (key === "j") {
+      movePaletteCursor(state, 1);
+      return false;
+    }
+    if (key === "k") {
+      movePaletteCursor(state, -1);
+      return false;
+    }
+    if (/^[1-9]$/u.test(key)) {
+      await runLegacyPaletteNumber(state, key, event.now);
+      return false;
+    }
   }
 
   state.commandPalette = {

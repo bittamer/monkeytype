@@ -1,7 +1,7 @@
 import type { SavedSession, SessionSummary } from "@monkeytype/local-user-data";
 import { colorize } from "../spike/ansi.js";
 import type { TuiSessionState } from "../state/app-state.js";
-import { renderScreen } from "./layout.js";
+import { renderScreenWithFooter } from "./layout.js";
 import { downsampleSeries, renderSparkline } from "./result-chart.js";
 import type { RenderOptions } from "./types.js";
 import {
@@ -38,10 +38,12 @@ export function renderSessionsScreen(
       recentLines(session.recent, childOptions(options)),
       options,
     ),
-    "",
-    renderFooter(footerActions(options), options),
   );
-  return renderScreen(lines, options);
+  return renderScreenWithFooter(
+    lines,
+    renderFooter(footerActions(options), options),
+    options,
+  );
 }
 
 function activeLines(state: TuiSessionState, options: RenderOptions): string[] {
@@ -140,10 +142,9 @@ function footerActions(
 ): { key: string; label: string }[] {
   if (options.columns < 42) {
     return [
-      { key: "enter", label: "continue" },
+      { key: "enter", label: "test" },
       { key: "n", label: "fixed" },
       { key: "f", label: "free" },
-      { key: "x", label: "end" },
       { key: "q", label: "quit" },
     ];
   }

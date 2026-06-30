@@ -5,7 +5,7 @@ import type {
   TuiLibraryState,
 } from "../state/app-state.js";
 import type { ListNavigationState } from "../state/navigation.js";
-import { renderScreen } from "./layout.js";
+import { renderScreenWithFooter } from "./layout.js";
 import type { RenderOptions } from "./types.js";
 import {
   renderEmptyState,
@@ -59,14 +59,14 @@ export function renderLibraryScreen(
     lines.push("", colorize(library.status, "sub", options));
   }
 
-  lines.push(
-    "",
+  return renderScreenWithFooter(
+    lines,
     renderFooter(
-      footerActions(library, state.currentQuoteAvailable === true),
+      footerActions(library, state.currentQuoteAvailable === true, options),
       options,
     ),
+    options,
   );
-  return renderScreen(lines, options);
 }
 
 function activeTab(library: TuiLibraryState): string {
@@ -203,6 +203,7 @@ function draftTextLines(value: string, options: RenderOptions): string[] {
 function footerActions(
   library: TuiLibraryState,
   currentQuoteAvailable: boolean,
+  options: RenderOptions,
 ): { key: string; label: string }[] {
   if (library.pendingDelete !== null) {
     return [
@@ -225,6 +226,25 @@ function footerActions(
     ];
   }
   if (library.tab === "custom") {
+    if (library.inputMode === "none" && library.pendingDelete === null) {
+      return options.columns < 42
+        ? [
+            { key: "j/k", label: "move" },
+            { key: "enter", label: "test" },
+            { key: "n", label: "new" },
+            { key: "q", label: "quit" },
+          ]
+        : [
+            { key: "j/k", label: "move" },
+            { key: "enter", label: "test" },
+            { key: "n", label: "new" },
+            { key: "e", label: "edit" },
+            { key: "d", label: "delete" },
+            { key: "tab", label: "quotes" },
+            { key: "esc", label: "back" },
+            { key: "q", label: "quit" },
+          ];
+    }
     return [
       { key: "j/k", label: "move" },
       { key: "enter", label: "test" },
@@ -233,7 +253,27 @@ function footerActions(
       { key: "d", label: "delete" },
       { key: "tab", label: "quotes" },
       { key: "esc", label: "back" },
+      { key: "q", label: "quit" },
     ];
+  }
+  if (library.inputMode === "none" && library.pendingDelete === null) {
+    return options.columns < 42
+      ? [
+          { key: "j/k", label: "move" },
+          { key: "enter", label: "test" },
+          { key: "t", label: "pool" },
+          { key: "q", label: "quit" },
+        ]
+      : [
+          { key: "j/k", label: "move" },
+          { key: "enter", label: "test" },
+          { key: "t", label: "pool" },
+          { key: "d", label: "remove" },
+          ...(currentQuoteAvailable ? [{ key: "f", label: "current" }] : []),
+          { key: "tab", label: "custom" },
+          { key: "esc", label: "back" },
+          { key: "q", label: "quit" },
+        ];
   }
   return [
     { key: "j/k", label: "move" },
@@ -243,6 +283,7 @@ function footerActions(
     ...(currentQuoteAvailable ? [{ key: "f", label: "current" }] : []),
     { key: "tab", label: "custom" },
     { key: "esc", label: "back" },
+    { key: "q", label: "quit" },
   ];
 }
 

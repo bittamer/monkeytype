@@ -1,5 +1,5 @@
 import type { EngineSnapshot } from "@monkeytype/typing-core";
-import { ansi, colorize, renderColorMode } from "../spike/ansi.js";
+import { ansi, colorize, renderColorMode, stripAnsi } from "../spike/ansi.js";
 import { cellWidth, graphemes } from "../spike/unicode.js";
 import { renderScreen } from "./layout.js";
 import type { RenderOptions } from "./types.js";
@@ -60,12 +60,13 @@ export function renderWords(
     }
 
     for (const targetPart of segmentParts) {
-      if (
-        !writer.push(
-          renderPart(targetPart, input[index], index === input.length, options),
-          cellWidth(targetPart),
-        )
-      ) {
+      const rendered = renderPart(
+        targetPart,
+        input[index],
+        index === input.length,
+        options,
+      );
+      if (!writer.push(rendered, cellWidth(stripAnsi(rendered)))) {
         return writer.value();
       }
       index++;
@@ -128,6 +129,7 @@ function renderStatus(
         `status ${snapshot.status}`,
         `time ${remainingSeconds(snapshot, options.now).toFixed(0)}s`,
         `chars ${typed}`,
+        `errors ${inputErrorCount(snapshot)}`,
       ].join("  "),
       "main",
       options,
@@ -146,6 +148,7 @@ function renderStatus(
     [
       `status ${snapshot.status}`,
       `chars ${typed}/${graphemes(snapshot.target).length}`,
+      `errors ${inputErrorCount(snapshot)}`,
     ].join("  "),
     "main",
     options,
@@ -164,6 +167,15 @@ function renderPart(
   isCaret: boolean,
   options: RenderOptions,
 ): string {
+  const colorMode = renderColorMode(options);
+  if (colorMode === "none") {
+    if (isCaret) return caretMarker(targetPart);
+    if (inputPart !== undefined && inputPart !== targetPart) {
+      return errorMarker(targetPart);
+    }
+    return targetPart;
+  }
+
   const style =
     inputPart === undefined
       ? "sub"
@@ -173,9 +185,25 @@ function renderPart(
   const part = colorize(targetPart, style, options);
 
   if (!isCaret) return part;
-  return renderColorMode(options) === "none"
-    ? `${ansi.inverse}${targetPart}${ansi.reset}`
-    : `${ansi.inverse}${part}${ansi.reset}`;
+  return `${ansi.inverse}${part}${ansi.reset}`;
+}
+
+function inputErrorCount(snapshot: EngineSnapshot): number {
+  const target = graphemes(snapshot.target);
+  const input = graphemes(snapshot.input);
+  let errors = Math.max(input.length - target.length, 0);
+  for (let index = 0; index < Math.min(input.length, target.length); index++) {
+    if (input[index] !== target[index]) errors++;
+  }
+  return errors;
+}
+
+function caretMarker(targetPart: string): string {
+  return `^${targetPart}`;
+}
+
+function errorMarker(targetPart: string): string {
+  return `!${targetPart}`;
 }
 
 function wordRenderOptions(options: RenderOptions): RenderOptions {

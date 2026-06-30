@@ -4,7 +4,7 @@ import type { TuiConfig } from "../config.js";
 import { colorize } from "../spike/ansi.js";
 import type { TuiStatsSnapshot } from "../state/app-state.js";
 import type { ListNavigationState } from "../state/navigation.js";
-import { renderScreen } from "./layout.js";
+import { renderScreenWithFooter } from "./layout.js";
 import type { RenderOptions } from "./types.js";
 import {
   renderEmptyState,
@@ -74,9 +74,11 @@ export function renderDashboardScreen(
     );
   }
 
-  lines.push("", renderFooter(footerActions(options), options));
-
-  return renderScreen(lines, options);
+  return renderScreenWithFooter(
+    lines,
+    renderFooter(footerActions(options), options),
+    options,
+  );
 }
 
 function activityLines(stats: TuiStatsSnapshot): string[] {
@@ -159,10 +161,6 @@ function footerActions(
       { key: "enter", label: "test" },
       { key: "s", label: "stats" },
       { key: "h", label: "history" },
-      { key: "#", label: "tags" },
-      { key: "l", label: "library" },
-      { key: "p", label: "sessions" },
-      { key: "j/k", label: "recent" },
       { key: "q", label: "quit" },
     ];
   }
@@ -173,10 +171,10 @@ function footerActions(
     { key: "#", label: "tags" },
     { key: "l", label: "library" },
     { key: "p", label: "sessions" },
+    { key: "q", label: "quit" },
     { key: "g", label: "settings" },
     { key: "?", label: "help" },
     { key: "ctrl+k", label: "commands" },
-    { key: "q", label: "quit" },
   ];
 }
 

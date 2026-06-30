@@ -1,7 +1,7 @@
 import { colorize } from "../spike/ansi.js";
 import { replayEventAt, replayLine } from "../replay.js";
 import type { TuiReplayState } from "../state/app-state.js";
-import { renderScreen } from "./layout.js";
+import { renderScreenWithFooter } from "./layout.js";
 import type { RenderOptions } from "./types.js";
 import { renderFooter, renderSection, truncateMiddle } from "./widgets.js";
 
@@ -34,19 +34,19 @@ export function renderReplayScreen(
     lines.push("", colorize(replay.status, "sub", options));
   }
 
-  lines.push(
-    "",
+  return renderScreenWithFooter(
+    lines,
     renderFooter(
       [
         { key: "j/k", label: "step" },
         { key: "0/$", label: "jump" },
         { key: "esc", label: "back" },
+        { key: "q", label: "quit" },
       ],
       options,
     ),
+    options,
   );
-
-  return renderScreen(lines, options);
 }
 
 function replayLines(replay: TuiReplayState, options: RenderOptions): string[] {

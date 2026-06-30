@@ -8,7 +8,7 @@ import {
 import { colorize } from "../spike/ansi.js";
 import { cellWidth } from "../spike/unicode.js";
 import type { TuiSettingsState } from "../state/app-state.js";
-import { renderScreen } from "./layout.js";
+import { renderScreenWithFooter } from "./layout.js";
 import type { RenderOptions } from "./types.js";
 import {
   renderFooter,
@@ -37,7 +37,11 @@ export function renderSettingsScreen(
     reservedRows: header.length + status.length + 2,
   });
 
-  return renderScreen([...header, ...status, ...rows, "", footer], options);
+  return renderScreenWithFooter(
+    [...header, ...status, ...rows],
+    footer,
+    options,
+  );
 }
 
 function renderVisibleRows(
@@ -151,13 +155,21 @@ function settingsFooter(options: RenderOptions): {
       { key: "enter", label: "edit" },
     ];
   }
+  if (options.columns < 42) {
+    return [
+      { key: "j/k", label: "move" },
+      { key: "enter", label: "edit" },
+      { key: "q", label: "quit" },
+      { key: "esc", label: "back" },
+    ];
+  }
   if (options.columns < 56) {
     return [
       { key: "1-5", label: "tab" },
       { key: "j/k", label: "move" },
       { key: "enter", label: "edit" },
-      { key: "esc", label: "back" },
       { key: "q", label: "quit" },
+      { key: "esc", label: "back" },
     ];
   }
   return [

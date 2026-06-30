@@ -1,7 +1,7 @@
 import { colorize } from "../spike/ansi.js";
 import type { TuiCommandPaletteState } from "../state/app-state.js";
 import type { CommandMatch } from "../state/commands.js";
-import { renderScreen } from "./layout.js";
+import { renderScreenWithFooter } from "./layout.js";
 import type { RenderOptions } from "./types.js";
 import { renderFooter, renderParts, truncateMiddle } from "./widgets.js";
 
@@ -40,18 +40,24 @@ export function renderCommandPaletteScreen(
       ? []
       : [colorize(view.palette.status, "error", options)]),
     ...commandLines(items, start, view.palette.cursor, options),
-    "",
-    renderFooter(
-      [
-        { key: "type", label: "filter" },
-        { key: "up/down", label: "move" },
-        { key: "enter", label: "run" },
-        { key: "esc", label: "close" },
-      ],
-      options,
-    ),
   ];
-  return renderScreen(lines, options);
+  return renderScreenWithFooter(
+    lines,
+    renderFooter(footerActions(view.palette.query), options),
+    options,
+  );
+}
+
+function footerActions(query: string): { key: string; label: string }[] {
+  return [
+    { key: "type", label: "filter" },
+    {
+      key: query.length === 0 ? "j/k" : "up/down",
+      label: "move",
+    },
+    { key: "enter", label: "run" },
+    { key: "esc", label: "close" },
+  ];
 }
 
 function commandLines(

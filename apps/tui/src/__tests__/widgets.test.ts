@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { stripAnsi } from "../spike/ansi.js";
 import { cellWidth } from "../spike/unicode.js";
+import { renderScreenWithFooter } from "../screens/layout.js";
 import {
   renderCalendarHeatmap,
   renderEmptyState,
@@ -161,6 +162,36 @@ describe("TUI widgets", () => {
     expect(renderFooter([{ key: "q", label: "quit" }], options())).toBe(
       "q quit",
     );
+  });
+
+  it("keeps protected footers visible at tiny heights", () => {
+    expect(
+      stripAnsi(
+        renderScreenWithFooter(["body"], "q quit", {
+          columns: 20,
+          rows: 1,
+          color: false,
+        }),
+      ),
+    ).toBe("q quit");
+    expect(
+      stripAnsi(
+        renderScreenWithFooter(["body"], "q quit", {
+          columns: 20,
+          rows: 2,
+          color: false,
+        }),
+      ),
+    ).toBe("body\nq quit");
+    expect(
+      stripAnsi(
+        renderScreenWithFooter(["body"], "q quit", {
+          columns: 20,
+          rows: 3,
+          color: false,
+        }),
+      ),
+    ).toBe("body\n\nq quit");
   });
 });
 

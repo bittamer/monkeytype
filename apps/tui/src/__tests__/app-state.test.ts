@@ -577,20 +577,24 @@ describe("TUI app state", () => {
     });
 
     await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 0 });
-    await dispatchTerminalEvent(state, { type: "insert", text: "1", now: 1 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "j", now: 1 });
+    expect(state.commandPalette.cursor).toBe(1);
+    await dispatchTerminalEvent(state, { type: "insert", text: "k", now: 2 });
+    expect(state.commandPalette.cursor).toBe(0);
+    await dispatchTerminalEvent(state, { type: "insert", text: "1", now: 3 });
     expect(state.config.punctuation).toBe(true);
     expect(state.screen).toBe("dashboard");
 
-    await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 2 });
-    await dispatchTerminalEvent(state, { type: "insert", text: "6", now: 3 });
-    expect(state.screen).toBe("settings");
-
     await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 4 });
-    await dispatchTerminalEvent(state, { type: "cancel", now: 5 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "6", now: 5 });
     expect(state.screen).toBe("settings");
 
     await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 6 });
-    expect(await dispatchTerminalEvent(state, { type: "quit", now: 7 })).toBe(
+    await dispatchTerminalEvent(state, { type: "cancel", now: 7 });
+    expect(state.screen).toBe("settings");
+
+    await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 8 });
+    expect(await dispatchTerminalEvent(state, { type: "quit", now: 9 })).toBe(
       true,
     );
   });
@@ -1697,6 +1701,43 @@ describe("TUI time rendering", () => {
     ).not.toContain("[38;");
   });
 
+  it("keeps typing errors visible without color or inverse SGR", () => {
+    const engine = new TypingEngine({
+      words: ["abc"],
+      config: { mode: "words", mode2: 1 },
+    });
+    engine.insertText("ax", 1_000);
+
+    const rendered = renderSpike(engine.getState(), {
+      columns: 40,
+      color: false,
+      colorMode: "none",
+    });
+    const plain = stripAnsi(rendered);
+
+    expect(plain).toContain("a!b^c");
+    expect(plain).toContain("errors 1");
+    expect(rendered).not.toContain("\u001b[7m");
+    expect(rendered).not.toContain("[38;");
+    expect(rendered).not.toContain("[48;");
+  });
+
+  it("shows the next target glyph with a caret in idle no-color mode", () => {
+    const engine = new TypingEngine({
+      words: ["abc"],
+      config: { mode: "words", mode2: 1 },
+    });
+
+    const rendered = renderSpike(engine.getState(), {
+      columns: 40,
+      color: false,
+      colorMode: "none",
+    });
+
+    expect(stripAnsi(rendered)).toContain("^abc");
+    expect(rendered).not.toContain("\u001b[7m");
+  });
+
   it("wraps result summaries within narrow terminal columns", () => {
     const engine = new TypingEngine({
       words: ["one", "two", "three"],
@@ -1778,6 +1819,166 @@ describe("TUI time rendering", () => {
 
     expect(rendered.split("\n")).toHaveLength(8);
     expect(rendered).toContain("esc back");
+  });
+
+  it("keeps primary screens readable at 40, 80 and 120 columns", async () => {
+    const makeState = (): ReturnType<typeof createAppState> => {
+      const saved = [
+        savedResult("result-a", 70, ["Daily"]),
+        savedResult("result-b", 82, ["Focus"]),
+      ];
+      const store: TuiHistoryStore = {
+        ...historyStore(saved),
+        getReplayEvents: () => [
+          { type: "inputAccepted", at: 0, text: "a", correct: true },
+        ],
+      };
+      const content = contentStore();
+      content.saveCustomText({ name: "daily", text: "alpha beta" });
+      content.favoriteQuote("english", 42);
+      return createAppState(
+        {
+          words: ["abc"],
+          config: { mode: "words", mode2: 1 },
+        },
+        defaultTuiConfig,
+        {
+          loadStats: () => manyResultsStatsSnapshot(),
+          historyStore: store,
+          tagStore: tagStore(saved, [
+            tagSummary("Daily", 2),
+            tagSummary("Focus", 1),
+          ]),
+          contentStore: content,
+          sessionStore: sessionStore(),
+        },
+      );
+    };
+
+    const screens: {
+      name: string;
+      visible: string;
+      setup: (state: ReturnType<typeof createAppState>) => Promise<void>;
+    }[] = [
+      { name: "dashboard", visible: "q quit", setup: async () => undefined },
+      {
+        name: "stats",
+        visible: "q quit",
+        setup: async (state) => {
+          await dispatchTerminalEvent(state, {
+            type: "insert",
+            text: "s",
+            now: 0,
+          });
+        },
+      },
+      {
+        name: "history",
+        visible: "q quit",
+        setup: async (state) => {
+          await dispatchTerminalEvent(state, {
+            type: "insert",
+            text: "h",
+            now: 0,
+          });
+        },
+      },
+      {
+        name: "result",
+        visible: "q quit",
+        setup: async (state) => {
+          await dispatchTerminalEvent(state, { type: "submit", now: 0 });
+          await dispatchTerminalEvent(state, {
+            type: "insert",
+            text: "abc",
+            now: 1,
+          });
+        },
+      },
+      {
+        name: "settings",
+        visible: "q quit",
+        setup: async (state) => {
+          await dispatchTerminalEvent(state, { type: "openSettings", now: 0 });
+        },
+      },
+      {
+        name: "library",
+        visible: "q quit",
+        setup: async (state) => {
+          await dispatchTerminalEvent(state, {
+            type: "insert",
+            text: "l",
+            now: 0,
+          });
+        },
+      },
+      {
+        name: "tags",
+        visible: "q quit",
+        setup: async (state) => {
+          await dispatchTerminalEvent(state, {
+            type: "insert",
+            text: "#",
+            now: 0,
+          });
+        },
+      },
+      {
+        name: "sessions",
+        visible: "q quit",
+        setup: async (state) => {
+          await dispatchTerminalEvent(state, {
+            type: "insert",
+            text: "p",
+            now: 0,
+          });
+        },
+      },
+      {
+        name: "replay",
+        visible: "q quit",
+        setup: async (state) => {
+          await dispatchTerminalEvent(state, {
+            type: "insert",
+            text: "h",
+            now: 0,
+          });
+          await dispatchTerminalEvent(state, { type: "submit", now: 1 });
+          await dispatchTerminalEvent(state, {
+            type: "insert",
+            text: "v",
+            now: 2,
+          });
+        },
+      },
+      {
+        name: "command palette",
+        visible: "j/k move",
+        setup: async (state) => {
+          await dispatchTerminalEvent(state, {
+            type: "openCommandPalette",
+            now: 0,
+          });
+        },
+      },
+    ];
+
+    for (const columns of [40, 80, 120]) {
+      const rows = columns === 120 ? 40 : 24;
+      for (const screen of screens) {
+        const state = makeState();
+        await screen.setup(state);
+        const rendered = renderApp(state, {
+          columns,
+          rows,
+          color: false,
+          colorMode: "none",
+        });
+        assertTerminalFrame(rendered, columns, rows, screen.name);
+        expect(stripAnsi(rendered), screen.name).toContain(screen.visible);
+      }
+    }
   });
 });
 
@@ -1940,6 +2141,22 @@ function contentStore(): TuiContentStore {
 
 function wordsFromText(text: string): string[] {
   return text.trim().split(/\s+/u).filter(Boolean);
+}
+
+function assertTerminalFrame(
+  rendered: string,
+  columns: number,
+  rows: number,
+  name: string,
+): void {
+  const plainLines = stripAnsi(rendered).split("\n");
+  expect(plainLines.length, name).toBeLessThanOrEqual(rows);
+  for (const line of plainLines) {
+    expect(cellWidth(line), `${name}: ${line}`).toBeLessThanOrEqual(columns);
+  }
+  expect(rendered, name).not.toContain("\u001b[7m");
+  expect(rendered, name).not.toContain("[38;");
+  expect(rendered, name).not.toContain("[48;");
 }
 
 function statsSnapshot(totalTests: number): TuiStatsSnapshot {

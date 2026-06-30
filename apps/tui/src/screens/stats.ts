@@ -21,7 +21,7 @@ import type {
   TuiStatsSnapshot,
   TuiStatsTab,
 } from "../state/app-state.js";
-import { renderScreen } from "./layout.js";
+import { renderScreenWithFooter } from "./layout.js";
 import {
   downsampleSeries,
   renderSparkline,
@@ -84,9 +84,11 @@ export function renderStatsScreen(
     lines.push("", colorize(status, "sub", options));
   }
 
-  lines.push("", renderFooter(footerActions(), options));
-
-  return renderScreen(lines, options);
+  return renderScreenWithFooter(
+    lines,
+    renderFooter(footerActions(options), options),
+    options,
+  );
 }
 
 function renderStatsTab(
@@ -742,7 +744,16 @@ function statsTabLabel(tab: TuiStatsTab): string {
   }
 }
 
-function footerActions(): { key: string; label: string }[] {
+function footerActions(
+  options: RenderOptions,
+): { key: string; label: string }[] {
+  if (options.columns < 42) {
+    return [
+      { key: "1-7", label: "tab" },
+      { key: "h/l", label: "move" },
+      { key: "q", label: "quit" },
+    ];
+  }
   return [
     { key: "1-7", label: "tab" },
     { key: "h/l", label: "move" },

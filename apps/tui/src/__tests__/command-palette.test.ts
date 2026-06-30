@@ -55,9 +55,38 @@ describe("command palette", () => {
     expect(rendered).toContain("Command Palette");
     expect(rendered).toContain("query stat");
     expect(rendered).toContain("> Open stats");
+    expect(rendered).toContain("up/down move");
     expect(rendered).toContain("enter run");
     expect(rendered.split("\n").every((line) => cellWidth(line) <= 48)).toBe(
       true,
     );
+  });
+
+  it("only advertises printable j/k movement before filtering", () => {
+    const empty = stripAnsi(
+      renderCommandPaletteScreen(
+        {
+          palette: { query: "", cursor: 0, status: null },
+          items: COMMAND_DEFINITIONS.slice(0, 3).map((command) => ({
+            ...command,
+            score: 1,
+          })),
+        },
+        { columns: 48, rows: 12, color: false },
+      ),
+    );
+    const filtered = stripAnsi(
+      renderCommandPaletteScreen(
+        {
+          palette: { query: "stat", cursor: 0, status: null },
+          items: matchCommands(COMMAND_DEFINITIONS, "stat"),
+        },
+        { columns: 48, rows: 12, color: false },
+      ),
+    );
+
+    expect(empty).toContain("j/k move");
+    expect(filtered).toContain("up/down move");
+    expect(filtered).not.toContain("j/k move");
   });
 });
