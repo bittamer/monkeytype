@@ -1056,8 +1056,15 @@ async function saveCustomText(
       "--save-custom-text needs --custom-text or --custom-text-file",
     );
   }
+  const name = parsed.saveCustomTextName as string;
+  if (name.trim().length === 0) {
+    throw new CliArgumentError("Custom text name is required");
+  }
+  if (config.customText.trim().length === 0) {
+    throw new CliArgumentError("Custom text is required");
+  }
   const saved = store.saveCustomText({
-    name: parsed.saveCustomTextName as string,
+    name,
     text: config.customText,
   });
   options.stdout.write(`Custom text saved: ${saved.name}\n`);

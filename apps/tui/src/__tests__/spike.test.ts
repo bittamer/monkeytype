@@ -1622,6 +1622,63 @@ describe("TUI asset options", () => {
     expect(listOut.output()).toContain("2 words");
   });
 
+  it("prints concise errors for invalid saved custom text inputs", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
+    const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
+    const oldExitCode = process.exitCode;
+    const emptyTextErr = createBufferedStream();
+    const emptyNameErr = createBufferedStream();
+    process.env["MONKEYTYPE_TUI_DATA_DIR"] = dataDir;
+
+    try {
+      process.exitCode = undefined;
+      await runSpikeTui({
+        argv: [
+          "--no-config",
+          "--save-custom-text",
+          "edge-empty",
+          "--custom-text",
+          "",
+        ],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: createBufferedStream(),
+        stderr: emptyTextErr,
+        now: () => 0,
+      });
+      expect(process.exitCode).toBe(2);
+
+      process.exitCode = undefined;
+      await runSpikeTui({
+        argv: [
+          "--no-config",
+          "--save-custom-text",
+          "",
+          "--custom-text",
+          "abc def",
+        ],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: createBufferedStream(),
+        stderr: emptyNameErr,
+        now: () => 0,
+      });
+      expect(process.exitCode).toBe(2);
+    } finally {
+      process.exitCode = oldExitCode;
+      if (oldDataDir === undefined) {
+        delete process.env["MONKEYTYPE_TUI_DATA_DIR"];
+      } else {
+        process.env["MONKEYTYPE_TUI_DATA_DIR"] = oldDataDir;
+      }
+    }
+
+    expect(emptyTextErr.output()).toBe("Custom text is required\n");
+    expect(emptyNameErr.output()).toBe("Custom text name is required\n");
+    expect(emptyTextErr.output()).not.toContain("Error:");
+    expect(emptyNameErr.output()).not.toContain("Error:");
+    expect(emptyTextErr.output()).not.toContain("at ");
+    expect(emptyNameErr.output()).not.toContain("at ");
+  });
+
   it("exports, imports and prints normalized config through the CLI facade", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-config-"));
     const exportPath = path.join(dir, "export.json");
