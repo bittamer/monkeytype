@@ -35,6 +35,12 @@ export function normalizeKeypress(
   if (key.ctrl === true && key.name === "w") {
     return { type: "deleteBackward", granularity: "word", now };
   }
+  if (key.ctrl === true && key.name === "n") {
+    return { type: "move", delta: 1, now };
+  }
+  if (key.ctrl === true && key.name === "p") {
+    return { type: "move", delta: -1, now };
+  }
   if (key.ctrl === true && key.name === "j") {
     return { type: "insert", text: "\n", now };
   }

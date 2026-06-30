@@ -1,34 +1,84 @@
-import type { TuiConfig } from "../config.js";
 import { colorize } from "../spike/ansi.js";
+import type { TuiCommandPaletteState } from "../state/app-state.js";
+import type { CommandMatch } from "../state/commands.js";
 import { renderScreen } from "./layout.js";
 import type { RenderOptions } from "./types.js";
+import { renderFooter, renderParts, truncateMiddle } from "./widgets.js";
+
+export type CommandPaletteView = {
+  palette: TuiCommandPaletteState;
+  items: readonly CommandMatch[];
+};
 
 export function renderCommandPaletteScreen(
-  config: TuiConfig,
+  view: CommandPaletteView,
   options: RenderOptions,
 ): string {
+  const visibleCount = Math.max(Math.min((options.rows ?? 18) - 7, 12), 3);
+  const start = Math.max(
+    Math.min(
+      view.palette.cursor,
+      Math.max(view.items.length - visibleCount, 0),
+    ),
+    0,
+  );
+  const items = view.items.slice(start, start + visibleCount);
   const lines = [
-    "Monkeytype TUI",
-    "Command Palette",
+    colorize("Monkeytype TUI", "main", options),
+    colorize("Command Palette", "text", options),
     "",
-    "press a number",
-    `  1  toggle punctuation (${onOff(config.punctuation)})`,
-    `  2  toggle numbers (${onOff(config.numbers)})`,
-    "  3  words 25",
-    "  4  time 30",
-    "  5  restart test",
-    "  6  open settings",
-    "  7  open help",
-    "  8  main menu",
-    "  9  stats",
+    renderParts(
+      [
+        { text: "query", slot: "sub" },
+        " ",
+        view.palette.query.length === 0 ? " " : view.palette.query,
+      ],
+      options,
+      options.columns,
+    ),
+    ...(view.palette.status === null
+      ? []
+      : [colorize(view.palette.status, "error", options)]),
+    ...commandLines(items, start, view.palette.cursor, options),
     "",
-    "enter/esc close  q quit",
+    renderFooter(
+      [
+        { key: "type", label: "filter" },
+        { key: "up/down", label: "move" },
+        { key: "enter", label: "run" },
+        { key: "esc", label: "close" },
+      ],
+      options,
+    ),
   ];
-
-  lines[0] = colorize(lines[0] ?? "", "main", options);
   return renderScreen(lines, options);
 }
 
-function onOff(value: boolean): string {
-  return value ? "on" : "off";
+function commandLines(
+  items: readonly CommandMatch[],
+  start: number,
+  cursor: number,
+  options: RenderOptions,
+): string[] {
+  if (items.length === 0) return [colorize("no commands", "sub", options)];
+  return items.map((item, index) => {
+    const selected = start + index === cursor;
+    const marker = selected ? ">" : " ";
+    const hint = item.keyHint === undefined ? "" : ` ${item.keyHint}`;
+    const suffix = `${item.group}${hint}`;
+    const titleWidth = Math.max(options.columns - suffix.length - 5, 1);
+    return renderParts(
+      [
+        selected ? { text: marker, slot: "main" } : marker,
+        " ",
+        selected
+          ? { text: truncateMiddle(item.title, titleWidth), slot: "main" }
+          : truncateMiddle(item.title, titleWidth),
+        "  ",
+        { text: suffix, slot: "sub" },
+      ],
+      options,
+      options.columns,
+    );
+  });
 }

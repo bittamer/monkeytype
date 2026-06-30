@@ -13,7 +13,7 @@ import { renderTagEditorScreen, renderTagsScreen } from "../screens/tags.js";
 import { renderStatsScreen } from "../screens/stats.js";
 import { renderTestScreen, renderWords } from "../screens/test.js";
 import type { RenderOptions } from "../screens/types.js";
-import type { TuiAppState } from "../state/app-state.js";
+import { commandPaletteItems, type TuiAppState } from "../state/app-state.js";
 
 export type { RenderOptions };
 
@@ -63,7 +63,13 @@ export function renderApp(state: TuiAppState, options: RenderOptions): string {
     case "help":
       return renderHelpScreen(state.config, options);
     case "commandPalette":
-      return renderCommandPaletteScreen(state.config, options);
+      return renderCommandPaletteScreen(
+        {
+          palette: state.commandPalette,
+          items: commandPaletteItems(state),
+        },
+        options,
+      );
     case "result":
       return renderResultScreen(snapshot, options, {
         tagsAvailable: state.savedResult !== null,

@@ -481,6 +481,24 @@ function createHistoryStore(
       }
       return { ok: true, path: exportPath, bytes: Buffer.byteLength(body) };
     },
+    exportResults: async (filter) => {
+      const body = `${store.exportResults(filter, "json")}\n`;
+      const exportsDir = path.join(dataDir, "exports");
+      const exportPath = path.join(
+        exportsDir,
+        `history-${safeFilePart(new Date().toISOString())}.json`,
+      );
+      try {
+        await mkdir(exportsDir, { recursive: true });
+        await writeFile(exportPath, body, "utf8");
+      } catch (error) {
+        return {
+          ok: false,
+          error: `export failed: ${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
+      return { ok: true, path: exportPath, bytes: Buffer.byteLength(body) };
+    },
   };
 }
 

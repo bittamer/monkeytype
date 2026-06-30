@@ -12,6 +12,7 @@ import type {
 import { describe, expect, it } from "vitest";
 import { defaultTuiConfig, type TuiConfig } from "../config.js";
 import {
+  commandPaletteItems,
   createAppState,
   dispatchTerminalEvent,
   moveDashboardRecentCursor,
@@ -258,6 +259,174 @@ describe("TUI app state", () => {
     expect(state.engine.getState().target).toContain("words-2");
   });
 
+  it("filters and runs command palette commands by typing", async () => {
+    const state = createAppState(
+      resolvedOptions("words", 0, 3),
+      { ...defaultTuiConfig, words: 3 },
+      {
+        resolveEngineOptions: async (config, context) =>
+          resolvedOptions(config.mode, context.seed, config.words),
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 0 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "quo", now: 1 });
+
+    expect(state.commandPalette.query).toBe("quo");
+
+    await dispatchTerminalEvent(state, {
+      type: "deleteBackward",
+      granularity: "char",
+      now: 2,
+    });
+    await dispatchTerminalEvent(state, { type: "insert", text: "ote", now: 3 });
+    await dispatchTerminalEvent(state, { type: "move", delta: 1, now: 4 });
+    await dispatchTerminalEvent(state, { type: "move", delta: -1, now: 5 });
+    await dispatchTerminalEvent(state, { type: "submit", now: 6 });
+
+    expect(state.screen).toBe("dashboard");
+    expect(state.config.mode).toBe("quote");
+    expect(state.engine.getState().config.mode).toBe("quote");
+    expect(state.engine.getState().target).toBe("quote-1");
+  });
+
+  it("runs expanded command palette commands without stacking stats loops", async () => {
+    const exports: unknown[] = [];
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      {
+        historyStore: {
+          ...historyStore([]),
+          exportResults: async (options) => {
+            exports.push(options);
+            return { ok: true, path: "/tmp/history.json", bytes: 12 };
+          },
+        },
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "s", now: 0 });
+    expect(state.screen).toBe("stats");
+
+    await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 1 });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "stats",
+      now: 2,
+    });
+    await dispatchTerminalEvent(state, { type: "submit", now: 3 });
+    expect(state.screen).toBe("stats");
+
+    await dispatchTerminalEvent(state, { type: "submit", now: 4 });
+    expect(state.screen).toBe("dashboard");
+
+    await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 5 });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "export filtered",
+      now: 6,
+    });
+    await dispatchTerminalEvent(state, { type: "submit", now: 7 });
+
+    expect(state.screen).toBe("history");
+    expect(state.history.status).toContain("/tmp/history.json");
+    expect(exports).toEqual([{ sort: "newest" }]);
+  });
+
+  it("exposes contextual command palette actions for history details", async () => {
+    const saved = savedResult("result-a", 70, ["Daily"]);
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      {
+        historyStore: historyStore([saved]),
+        tagStore: tagStore([saved], [tagSummary("Daily", 1)]),
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "h", now: 0 });
+    await dispatchTerminalEvent(state, { type: "submit", now: 1 });
+    expect(state.screen).toBe("resultDetail");
+
+    await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 2 });
+    expect(commandPaletteItems(state).map((command) => command.id)).toContain(
+      "editResultTags",
+    );
+
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "edit result tags",
+      now: 3,
+    });
+    await dispatchTerminalEvent(state, { type: "submit", now: 4 });
+
+    expect(state.screen).toBe("tagEditor");
+    expect(state.tags.editingResultId).toBe("result-a");
+  });
+
+  it("supports palette close, global quit and legacy numeric commands", async () => {
+    const state = createAppState({
+      words: ["one"],
+      config: { mode: "words", mode2: 1 },
+    });
+
+    await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 0 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "1", now: 1 });
+    expect(state.config.punctuation).toBe(true);
+    expect(state.screen).toBe("dashboard");
+
+    await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 2 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "6", now: 3 });
+    expect(state.screen).toBe("settings");
+
+    await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 4 });
+    await dispatchTerminalEvent(state, { type: "cancel", now: 5 });
+    expect(state.screen).toBe("settings");
+
+    await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 6 });
+    expect(await dispatchTerminalEvent(state, { type: "quit", now: 7 })).toBe(
+      true,
+    );
+  });
+
+  it("keeps missed-word practice command failures inside app state", async () => {
+    const saved = savedResult("result-a", 70, []);
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      {
+        historyStore: historyStore([saved]),
+        resolveEngineOptions: async () => {
+          throw new Error("No missed words available for practice");
+        },
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "h", now: 0 });
+    await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 1 });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "practice missed",
+      now: 2,
+    });
+
+    await expect(
+      dispatchTerminalEvent(state, { type: "submit", now: 3 }),
+    ).resolves.toBe(false);
+    expect(state.config.practiceMissed).toBe(false);
+    expect(state.resultStatus).toBe("No missed words available for practice");
+  });
+
   it("continues quote tests through the resolver instead of reusing words", async () => {
     const state = createAppState(
       resolvedOptions("quote", 0, 3),
@@ -291,7 +460,7 @@ describe("TUI app state", () => {
     expect(state.engine.getState().target).not.toBe(firstTarget);
   });
 
-  it("quits immediately from non-typing screens but keeps q printable in tests", async () => {
+  it("quits immediately from non-typing screens but keeps q printable in tests and palette search", async () => {
     const state = createAppState({
       words: ["quick"],
       config: { mode: "words", mode2: 1 },
@@ -318,7 +487,8 @@ describe("TUI app state", () => {
     state.screen = "commandPalette";
     expect(
       await dispatchTerminalEvent(state, { type: "insert", text: "q", now: 5 }),
-    ).toBe(true);
+    ).toBe(false);
+    expect(state.commandPalette.query).toBe("q");
     state.screen = "stats";
     expect(
       await dispatchTerminalEvent(state, { type: "insert", text: "q", now: 6 }),

@@ -107,6 +107,20 @@ describe("Phase 0 terminal helpers", () => {
         now: 13,
       },
     );
+    expect(normalizeKeypress(undefined, { ctrl: true, name: "n" }, 13)).toEqual(
+      {
+        type: "move",
+        delta: 1,
+        now: 13,
+      },
+    );
+    expect(normalizeKeypress(undefined, { ctrl: true, name: "p" }, 13)).toEqual(
+      {
+        type: "move",
+        delta: -1,
+        now: 13,
+      },
+    );
     expect(normalizeKeypress(undefined, { ctrl: true, name: "j" }, 14)).toEqual(
       { type: "insert", text: "\n", now: 14 },
     );
@@ -692,6 +706,36 @@ describe("TUI asset options", () => {
     expect(stderr.output()).toBe("");
   });
 
+  it("runs an interactive command palette query and quits", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
+    const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
+    process.env["MONKEYTYPE_TUI_DATA_DIR"] = dataDir;
+    const stdin = createInteractiveInput("\u000bquote\nq");
+    const stdout = createInteractiveOutput();
+    const stderr = createBufferedStream();
+
+    try {
+      await runSpikeTui({
+        argv: ["--no-config", "--color-mode", "none"],
+        stdin,
+        stdout,
+        stderr,
+        now: () => 0,
+      });
+    } finally {
+      if (oldDataDir === undefined) {
+        delete process.env["MONKEYTYPE_TUI_DATA_DIR"];
+      } else {
+        process.env["MONKEYTYPE_TUI_DATA_DIR"] = oldDataDir;
+      }
+    }
+
+    expect(stdout.output()).toContain("Command Palette");
+    expect(stdout.output()).toContain("query quote");
+    expect(stdout.output()).toContain("current  quote");
+    expect(stderr.output()).toBe("");
+  });
+
   it("saves interactive results with default and CLI tags", async () => {
     const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
     const configPath = path.join(dataDir, "config.json");
@@ -1187,6 +1231,8 @@ function createInteractiveInput(sequence: string): InteractiveInput {
           stream.emit("keypress", undefined, { name: "return" });
         } else if (key === "\u001b") {
           stream.emit("keypress", undefined, { name: "escape" });
+        } else if (key === "\u000b") {
+          stream.emit("keypress", undefined, { ctrl: true, name: "k" });
         } else {
           stream.emit("keypress", key, { name: key });
         }

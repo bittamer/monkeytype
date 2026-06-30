@@ -28,7 +28,17 @@ import {
   type TuiMode,
 } from "../config.js";
 import type { TerminalInputEvent } from "../spike/input.js";
-import { formatTagListForEdit, parseTagListInput } from "../tag-list.js";
+import {
+  formatTagListForEdit,
+  normalizeTagList,
+  parseTagListInput,
+} from "../tag-list.js";
+import {
+  COMMAND_DEFINITIONS,
+  matchCommands,
+  type CommandId,
+  type CommandMatch,
+} from "./commands.js";
 import { parseHistoryFilter } from "./history-filter.js";
 import {
   moveListCursor,
@@ -68,6 +78,7 @@ export type TuiAppState = {
   history: TuiHistoryState;
   tags: TuiTagState;
   session: TuiSessionState;
+  commandPalette: TuiCommandPaletteState;
   savedResult: SavedResult | null;
   resultStatus: string | null;
   contentSeed: number;
@@ -132,6 +143,9 @@ export type TuiHistoryStore = {
   getResult: (id: string) => SavedResult | null;
   deleteResult: (id: string) => boolean;
   exportResult: (id: string) => Promise<TuiHistoryExportResult>;
+  exportResults?: (
+    options: ResultSearchOptions,
+  ) => Promise<TuiHistoryExportResult>;
 };
 
 export type TuiHistoryExportResult =
@@ -184,6 +198,12 @@ export type TuiSessionStore = {
   getSummary: (id: string) => SessionSummary | null;
 };
 
+export type TuiCommandPaletteState = {
+  query: string;
+  cursor: number;
+  status: string | null;
+};
+
 export type TuiEngineOptionsResolver = (
   config: TuiConfig,
   context: { seed: number; reason: TuiEngineOptionsReason },
@@ -215,6 +235,7 @@ export function createAppState(
     history: createHistoryState(),
     tags: createTagState(),
     session: createSessionState(options.sessionStore),
+    commandPalette: createCommandPaletteState(),
     savedResult: null,
     resultStatus: null,
     contentSeed: 0,
@@ -226,6 +247,13 @@ export function createAppState(
     statsChartMode: "both",
     statsTab: "overview",
   };
+}
+
+export function commandPaletteItems(state: TuiAppState): CommandMatch[] {
+  return matchCommands(
+    COMMAND_DEFINITIONS.filter((command) => commandEnabled(state, command.id)),
+    state.commandPalette.query,
+  );
 }
 
 export async function dispatchTerminalEvent(
@@ -912,18 +940,51 @@ async function dispatchCommandPaletteEvent(
   state: TuiAppState,
   event: TerminalInputEvent,
 ): Promise<boolean> {
-  if (event.type === "cancel" || event.type === "submit") {
+  if (event.type === "cancel") {
     closeOverlay(state);
+    return false;
+  }
+  if (event.type === "submit") {
+    await runSelectedPaletteCommand(state, event.now);
+    return false;
+  }
+  if (event.type === "deleteBackward") {
+    state.commandPalette = {
+      ...state.commandPalette,
+      query:
+        event.granularity === "word"
+          ? deleteLastFilterWord(state.commandPalette.query)
+          : state.commandPalette.query.slice(0, -1),
+      cursor: 0,
+      status: null,
+    };
+    return false;
+  }
+  if (event.type === "move") {
+    movePaletteCursor(state, event.delta);
     return false;
   }
   if (event.type === "openHelp") {
     openOverlay(state, "help");
     return false;
   }
+  if (event.type === "openCommandPalette") {
+    closeOverlay(state);
+    return false;
+  }
   if (event.type !== "insert") return false;
-  if (event.text.toLowerCase() === "q") return true;
+  const key = event.text.toLowerCase();
+  if (state.commandPalette.query.length === 0 && /^[1-9]$/u.test(key)) {
+    await runLegacyPaletteNumber(state, key, event.now);
+    return false;
+  }
 
-  await applyPaletteCommand(state, event.text, event.now);
+  state.commandPalette = {
+    ...state.commandPalette,
+    query: `${state.commandPalette.query}${event.text}`,
+    cursor: 0,
+    status: null,
+  };
   return false;
 }
 
@@ -963,6 +1024,9 @@ function goBack(state: TuiAppState): void {
 }
 
 function openOverlay(state: TuiAppState, screen: TuiScreen): void {
+  if (screen === "commandPalette") {
+    state.commandPalette = createCommandPaletteState();
+  }
   goToScreen(state, screen, { push: true });
 }
 
@@ -1746,52 +1810,497 @@ async function applySettingsKey(
   }
 }
 
-async function applyPaletteCommand(
+async function runLegacyPaletteNumber(
   state: TuiAppState,
-  text: string,
+  key: string,
   now: number,
 ): Promise<void> {
-  switch (text) {
-    case "1":
+  const commandByKey: Record<string, CommandId> = {
+    "1": "togglePunctuation",
+    "2": "toggleNumbers",
+    "3": "words25",
+    "4": "time30",
+    "5": "restart",
+    "6": "openSettings",
+    "7": "openHelp",
+    "8": "goDashboard",
+    "9": "openStats",
+  };
+  const command = commandByKey[key];
+  if (command !== undefined) {
+    await runCommandById(state, command, now);
+  }
+}
+
+async function runSelectedPaletteCommand(
+  state: TuiAppState,
+  now: number,
+): Promise<void> {
+  const items = commandPaletteItems(state);
+  const selected = items[state.commandPalette.cursor] ?? items[0];
+  if (selected === undefined) {
+    state.commandPalette = {
+      ...state.commandPalette,
+      status: "no matching command",
+    };
+    return;
+  }
+  await runCommandById(state, selected.id, now);
+}
+
+async function runCommandById(
+  state: TuiAppState,
+  id: CommandId,
+  now: number,
+): Promise<void> {
+  if (!commandEnabled(state, id)) {
+    state.commandPalette = {
+      ...state.commandPalette,
+      status: "command unavailable",
+    };
+    return;
+  }
+
+  const paletteReturnScreen =
+    state.screen === "commandPalette"
+      ? (state.navigationStack.at(-1)?.screen ??
+        normalizeHomeScreen(state.previousScreen))
+      : normalizeHomeScreen(state.previousScreen);
+
+  switch (id) {
+    case "startTest":
+      closePaletteIfOpen(state);
+      await startTest(state, now);
+      break;
+    case "continueTest":
+      closePaletteIfOpen(state);
+      await continueAppState(state, now);
+      break;
+    case "restart":
+      closePaletteIfOpen(state);
+      restartAppState(state, now);
+      break;
+    case "openStats":
+      closePaletteIfOpen(state);
+      openStatsIfNeeded(state, paletteReturnScreen);
+      break;
+    case "openHistory":
+      closePaletteIfOpen(state);
+      openHistory(state);
+      break;
+    case "openTags":
+      closePaletteIfOpen(state);
+      openTags(state);
+      break;
+    case "openSessions":
+      closePaletteIfOpen(state);
+      openSessions(state);
+      break;
+    case "openSettings":
+      closePaletteIfOpen(state);
+      openOverlay(state, "settings");
+      break;
+    case "openHelp":
+      closePaletteIfOpen(state);
+      openOverlay(state, "help");
+      break;
+    case "goDashboard":
+      goHome(state);
+      break;
+    case "togglePunctuation":
       state.config.punctuation = !state.config.punctuation;
       await restartWithConfig(state, now);
-      closeOverlay(state);
+      closePaletteIfOpen(state);
       break;
-    case "2":
+    case "toggleNumbers":
       state.config.numbers = !state.config.numbers;
       await restartWithConfig(state, now);
-      closeOverlay(state);
+      closePaletteIfOpen(state);
       break;
-    case "3":
+    case "toggleResultSaving":
+      state.config.resultSaving = !state.config.resultSaving;
+      closePaletteIfOpen(state);
+      break;
+    case "toggleCompactMode":
+      state.config.compactMode = !state.config.compactMode;
+      closePaletteIfOpen(state);
+      break;
+    case "togglePromptTags":
+      state.config.promptForTagsAfterTest =
+        !state.config.promptForTagsAfterTest;
+      closePaletteIfOpen(state);
+      break;
+    case "modeWords":
+      await setMode(state, "words", now);
+      closePaletteIfOpen(state);
+      break;
+    case "modeTime":
+      await setMode(state, "time", now);
+      closePaletteIfOpen(state);
+      break;
+    case "words25":
       state.config.mode = "words";
       state.config.words = 25;
       await restartWithConfig(state, now);
-      closeOverlay(state);
+      closePaletteIfOpen(state);
       break;
-    case "4":
+    case "time30":
       state.config.mode = "time";
       state.config.time = 30;
       await restartWithConfig(state, now);
-      closeOverlay(state);
+      closePaletteIfOpen(state);
       break;
-    case "5":
-      restartAppState(state, now);
+    case "quote":
+      await setMode(state, "quote", now);
+      closePaletteIfOpen(state);
       break;
-    case "6":
-      openOverlay(state, "settings");
+    case "modeCustom":
+      await setMode(state, "custom", now);
+      closePaletteIfOpen(state);
       break;
-    case "7":
-      openOverlay(state, "help");
+    case "modeZen":
+      await setMode(state, "zen", now);
+      closePaletteIfOpen(state);
       break;
-    case "8":
-      goHome(state);
+    case "quoteShort":
+      await setQuoteLength(state, 0, now);
       break;
-    case "9":
-      openStats(state, "dashboard");
+    case "quoteMedium":
+      await setQuoteLength(state, 1, now);
       break;
-    default:
+    case "quoteLong":
+      await setQuoteLength(state, 2, now);
+      break;
+    case "languageEnglish":
+      await setLanguage(state, "english", now);
+      break;
+    case "languageEnglish1k":
+      await setLanguage(state, "english_1k", now);
+      break;
+    case "themeSerikaDark":
+      setTheme(state, "serika_dark");
+      break;
+    case "theme9009":
+      setTheme(state, "9009");
+      break;
+    case "exportHistory":
+      closePaletteIfOpen(state);
+      await exportHistoryResults(state);
+      break;
+    case "exportSelectedResult":
+      closePaletteIfOpen(state);
+      await exportCommandTargetResult(state);
+      break;
+    case "deleteSelectedResult":
+      closePaletteIfOpen(state);
+      armCommandTargetResultDelete(state);
+      break;
+    case "createFreeSession":
+      closePaletteIfOpen(state);
+      await startSession(state, now, {
+        name: "Free session",
+        mode: "free",
+      });
+      break;
+    case "createTenTestSession":
+      closePaletteIfOpen(state);
+      await startSession(state, now, {
+        name: "10 test session",
+        plannedTests: 10,
+        mode: "fixed-tests",
+      });
+      break;
+    case "endSession":
+      closePaletteIfOpen(state);
+      endActiveSession(state);
+      break;
+    case "editResultTags":
+      closePaletteIfOpen(state);
+      openResultTagEditor(state, commandTargetResult(state));
+      break;
+    case "editDefaultTags":
+      closePaletteIfOpen(state);
+      openDefaultTagsEditor(state);
+      break;
+    case "tagResultDaily":
+      closePaletteIfOpen(state);
+      tagCommandTargetResult(state, "Daily");
+      break;
+    case "tagResultWarmup":
+      closePaletteIfOpen(state);
+      tagCommandTargetResult(state, "Warmup");
+      break;
+    case "filterHistoryWords":
+      closePaletteIfOpen(state);
+      applyQuickHistoryFilter(state, "mode:words", { mode: "words" });
+      break;
+    case "filterHistoryTime":
+      closePaletteIfOpen(state);
+      applyQuickHistoryFilter(state, "mode:time", { mode: "time" });
+      break;
+    case "filterHistoryQuote":
+      closePaletteIfOpen(state);
+      applyQuickHistoryFilter(state, "mode:quote", { mode: "quote" });
+      break;
+    case "clearHistoryFilter":
+      closePaletteIfOpen(state);
+      applyQuickHistoryFilter(state, "", {});
+      break;
+    case "sortHistoryBestWpm":
+      closePaletteIfOpen(state);
+      applyQuickHistoryFilter(
+        state,
+        state.history.appliedFilterText,
+        state.history.filter,
+        "wpmDesc",
+      );
+      break;
+    case "filterSelectedTag":
+      closePaletteIfOpen(state);
+      openHistoryForSelectedTag(state);
+      break;
+    case "practiceMissedWords":
+      closePaletteIfOpen(state);
+      await practiceMissedWords(state, now);
       break;
   }
+}
+
+function closePaletteIfOpen(state: TuiAppState): void {
+  if (state.screen === "commandPalette") {
+    closeOverlay(state);
+  }
+}
+
+function openStatsIfNeeded(state: TuiAppState, previous: TuiScreen): void {
+  refreshAppStats(state);
+  if (state.screen === "stats") return;
+  openStats(state, previous === "stats" ? "dashboard" : previous);
+}
+
+async function setQuoteLength(
+  state: TuiAppState,
+  quoteLength: TuiConfig["quoteLength"],
+  now: number,
+): Promise<void> {
+  state.config.quoteLength = quoteLength;
+  state.config.quoteId = null;
+  await setMode(state, "quote", now);
+  closePaletteIfOpen(state);
+}
+
+async function setLanguage(
+  state: TuiAppState,
+  language: string,
+  now: number,
+): Promise<void> {
+  state.config.language = language;
+  await restartWithConfig(state, now);
+  closePaletteIfOpen(state);
+}
+
+function setTheme(state: TuiAppState, theme: string): void {
+  state.config.theme = theme;
+  closePaletteIfOpen(state);
+}
+
+async function exportHistoryResults(state: TuiAppState): Promise<void> {
+  if (state.historyStore?.exportResults === undefined) {
+    state.history = { ...state.history, status: "history export unavailable" };
+    openHistory(state);
+    return;
+  }
+  const exported = await state.historyStore.exportResults({
+    ...state.history.filter,
+    sort: state.history.sort,
+  });
+  state.history = {
+    ...state.history,
+    status: exported.ok
+      ? `exported ${exported.path} ${exported.bytes} bytes`
+      : exported.error,
+  };
+  openHistory(state);
+}
+
+async function exportCommandTargetResult(state: TuiAppState): Promise<void> {
+  const result = commandTargetResult(state);
+  if (result === null) {
+    state.history = { ...state.history, status: "no result selected" };
+    openHistory(state);
+    return;
+  }
+  await exportHistoryResult(state, result.id);
+}
+
+function armCommandTargetResultDelete(state: TuiAppState): void {
+  const result = commandTargetResult(state);
+  if (result === null) {
+    state.history = { ...state.history, status: "no result selected" };
+    openHistory(state);
+    return;
+  }
+  state.history = {
+    ...state.history,
+    pendingDeleteId: result.id,
+    detail:
+      state.history.detail?.id === result.id ? state.history.detail : null,
+    status: `delete ${shortId(result.id)}? y/n`,
+  };
+  if (state.screen !== "resultDetail" && state.screen !== "history") {
+    refreshHistory(state);
+    goToScreen(state, "history", { push: true });
+  }
+}
+
+function openDefaultTagsEditor(state: TuiAppState): void {
+  state.tags = {
+    ...state.tags,
+    inputMode: "defaultTags",
+    draft: formatTagListForEdit(state.config.defaultResultTags),
+    status: "edit default tags",
+  };
+  goToScreen(state, "tagEditor", { push: true });
+}
+
+function tagCommandTargetResult(state: TuiAppState, tag: string): void {
+  const result = commandTargetResult(state);
+  if (result === null || state.tagStore === undefined) {
+    state.resultStatus = "no saved result to tag";
+    return;
+  }
+  const tags = state.tagStore.setResultTags(
+    result.id,
+    normalizeTagList([...result.tags, tag]),
+  );
+  const saved = state.tagStore.getResult(result.id);
+  state.savedResult =
+    state.savedResult?.id === result.id ? saved : state.savedResult;
+  state.history = {
+    ...state.history,
+    detail:
+      state.history.detail?.id === result.id ? saved : state.history.detail,
+    results: state.history.results.map((historyResult) =>
+      historyResult.id === result.id && saved !== null ? saved : historyResult,
+    ),
+  };
+  refreshTags(state);
+  state.resultStatus = `saved tags ${tags.join(" ") || "none"}`;
+}
+
+function applyQuickHistoryFilter(
+  state: TuiAppState,
+  filterText: string,
+  filter: ResultFilter,
+  sort: ResultSort = state.history.sort,
+): void {
+  state.history = {
+    ...state.history,
+    filter,
+    filterText,
+    appliedFilterText: filterText,
+    sort,
+    inputMode: "none",
+    filterErrors: [],
+    list: { cursor: 0, offset: 0 },
+    status: filterText.length === 0 ? "filter cleared" : `filter ${filterText}`,
+  };
+  refreshHistory(state);
+  goToScreen(state, "history", { push: true });
+}
+
+async function practiceMissedWords(
+  state: TuiAppState,
+  now: number,
+): Promise<void> {
+  const result = commandTargetResult(state);
+  if (result === null) {
+    state.resultStatus = "no saved result for practice";
+    return;
+  }
+  state.config.mode = "custom";
+  state.config.practiceMissed = true;
+  state.config.practiceResultId = result.id;
+  try {
+    await restartWithConfig(state, now);
+    state.screen = "test";
+    state.previousScreen = "test";
+  } catch (error) {
+    state.config.practiceMissed = false;
+    state.config.practiceResultId = null;
+    state.resultStatus =
+      error instanceof Error
+        ? error.message
+        : "missed-word practice unavailable";
+  }
+}
+
+function commandTargetResult(state: TuiAppState): SavedResult | null {
+  const activeScreen = activeCommandScreen(state);
+  if (activeScreen === "resultDetail") return state.history.detail;
+  if (activeScreen === "history") return selectedHistoryResult(state);
+  if (activeScreen === "result") return state.savedResult;
+  return (
+    state.savedResult ?? state.history.detail ?? selectedHistoryResult(state)
+  );
+}
+
+function activeCommandScreen(state: TuiAppState): TuiScreen {
+  if (state.screen !== "commandPalette") return state.screen;
+  return state.navigationStack.at(-1)?.screen ?? state.previousScreen;
+}
+
+function commandEnabled(state: TuiAppState, id: CommandId): boolean {
+  switch (id) {
+    case "continueTest":
+      return state.engine.getState().status === "complete";
+    case "modeCustom":
+      return (
+        state.config.customText !== null ||
+        state.config.customTextName !== null ||
+        state.config.practiceMissed
+      );
+    case "exportHistory":
+      return state.historyStore?.exportResults !== undefined;
+    case "exportSelectedResult":
+    case "deleteSelectedResult":
+      return (
+        state.historyStore !== undefined && commandTargetResult(state) !== null
+      );
+    case "createFreeSession":
+    case "createTenTestSession":
+      return state.sessionStore !== undefined && state.session.active === null;
+    case "endSession":
+      return state.session.active !== null;
+    case "editResultTags":
+    case "tagResultDaily":
+    case "tagResultWarmup":
+      return (
+        state.tagStore !== undefined && commandTargetResult(state) !== null
+      );
+    case "filterSelectedTag":
+      return selectedTag(state) !== null;
+    case "practiceMissedWords":
+      return (
+        state.historyStore !== undefined && commandTargetResult(state) !== null
+      );
+    default:
+      return true;
+  }
+}
+
+function movePaletteCursor(state: TuiAppState, delta: number): void {
+  const itemCount = commandPaletteItems(state).length;
+  state.commandPalette = {
+    ...state.commandPalette,
+    cursor: moveListCursor(
+      { cursor: state.commandPalette.cursor, offset: 0 },
+      itemCount,
+      delta,
+      itemCount,
+    ).cursor,
+    status: null,
+  };
 }
 
 async function setMode(
@@ -1989,6 +2498,14 @@ function createSessionState(store?: TuiSessionStore): TuiSessionState {
     active,
     summary: active === null ? null : store.getSummary(active.id),
     recent: store.list(),
+    status: null,
+  };
+}
+
+function createCommandPaletteState(): TuiCommandPaletteState {
+  return {
+    query: "",
+    cursor: 0,
     status: null,
   };
 }
