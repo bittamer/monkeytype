@@ -1071,7 +1071,7 @@ describe("TUI asset options", () => {
     }
   });
 
-  it("prompts for result tags after a saved test when configured", async () => {
+  it("prompts for and saves result tags after a saved test when configured", async () => {
     const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
     const configPath = path.join(dataDir, "config.json");
     const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
@@ -1103,7 +1103,7 @@ describe("TUI asset options", () => {
           "--color-mode",
           "none",
         ],
-        stdin: createInteractiveInput("\nabc\u001bq"),
+        stdin: createInteractiveInput("\nabcDaily\nsq"),
         stdout,
         stderr: createBufferedStream(),
         now: () => {
@@ -1111,6 +1111,17 @@ describe("TUI asset options", () => {
           return now;
         },
       });
+
+      const store = await openResultStore();
+      try {
+        const saved = store.listResults({ limit: 1 })[0];
+        expect(saved?.tags).toEqual(["Daily"]);
+        expect(store.getTagSummaries().map((tag) => tag.name)).toContain(
+          "Daily",
+        );
+      } finally {
+        store.close();
+      }
     } finally {
       if (oldDataDir === undefined) {
         delete process.env["MONKEYTYPE_TUI_DATA_DIR"];
@@ -1120,6 +1131,7 @@ describe("TUI asset options", () => {
     }
 
     expect(stdout.output()).toContain("Tag Editor");
+    expect(stdout.output()).toContain("Stats");
   });
 
   it("renders filtered local history and result detail", async () => {

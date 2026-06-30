@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFile as execFileCallback } from "node:child_process";
-import { mkdir, mkdtemp, readdir } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +15,7 @@ const packDir = path.join(workDir, "pack");
 const prefix = path.join(workDir, "install");
 const home = path.join(workDir, "home");
 const dataDir = path.join(workDir, "data");
+const statsExportPath = path.join(workDir, "stats.json");
 
 await Promise.all([
   mkdir(packDir, { recursive: true }),
@@ -70,6 +71,15 @@ if (!selfTest.stdout.includes("Result")) {
   throw new Error("Installed self-test did not render a result");
 }
 
+const timeSmoke = await run(
+  binPath,
+  ["--no-config", "--self-test", "--time", "1", "--color-mode", "none"],
+  { cwd: tmpdir(), env: smokeEnv },
+);
+if (!timeSmoke.stdout.includes("mode time 1")) {
+  throw new Error("Installed time smoke did not render a time result");
+}
+
 const quoteSmoke = await run(
   binPath,
   [
@@ -99,6 +109,34 @@ if (
   !configSmoke.stdout.includes('"theme": "serika_dark"')
 ) {
   throw new Error("Installed config smoke did not print TUI config");
+}
+
+const historySmoke = await run(binPath, ["--history", "--history-limit", "1"], {
+  cwd: tmpdir(),
+  env: smokeEnv,
+});
+if (!historySmoke.stdout.includes("No local results.")) {
+  throw new Error("Installed history smoke did not render empty history");
+}
+
+const statsExportSmoke = await run(
+  binPath,
+  ["--export-stats", "--export-output", statsExportPath],
+  {
+    cwd: tmpdir(),
+    env: smokeEnv,
+  },
+);
+if (!statsExportSmoke.stdout.includes("Stats exported:")) {
+  throw new Error("Installed stats export did not report an output path");
+}
+const statsExport = await readFile(statsExportPath, "utf8");
+const parsedStatsExport = JSON.parse(statsExport);
+if (
+  parsedStatsExport.app !== "monkeytype-tui" ||
+  parsedStatsExport.local?.totalTests !== 0
+) {
+  throw new Error("Installed stats export did not write TUI stats JSON");
 }
 
 const publishDryRun = await run(

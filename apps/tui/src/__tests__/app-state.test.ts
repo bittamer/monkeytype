@@ -435,6 +435,41 @@ describe("TUI app state", () => {
     expect(state.engine.getState().target).toBe("quote-1");
   });
 
+  it("changes mode through the command palette and starts that test", async () => {
+    const state = createAppState(
+      resolvedOptions("words", 0, 3),
+      { ...defaultTuiConfig, words: 3 },
+      {
+        resolveEngineOptions: async (config, context) =>
+          resolvedOptions(config.mode, context.seed, config.words),
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 0 });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "quote",
+      now: 1,
+    });
+    await dispatchTerminalEvent(state, { type: "submit", now: 2 });
+
+    expect(state.screen).toBe("dashboard");
+    expect(state.config.mode).toBe("quote");
+    expect(state.engine.getState().generated.source).toBe("quote");
+
+    await dispatchTerminalEvent(state, { type: "submit", now: 3 });
+    expect(state.screen).toBe("test");
+    expect(state.engine.getState().config.mode).toBe("quote");
+    expect(state.engine.getState().target).toBe("quote-1");
+
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: state.engine.getState().target,
+      now: 4,
+    });
+    expect(state.screen).toBe("result");
+  });
+
   it("runs expanded command palette commands without stacking stats loops", async () => {
     const exports: unknown[] = [];
     let statsExports = 0;
@@ -717,6 +752,127 @@ describe("TUI app state", () => {
     expect(state.savedResult).toBe(saved);
     expect(state.resultStatus).toBe("result not found");
     expect(state.screen).toBe("result");
+  });
+
+  it("tags an already saved result and opens stats from result", async () => {
+    const saved = savedResult("result-flow", 76, []);
+    const results = [saved];
+    const tagCalls: Array<{ id: string; tags: string[] }> = [];
+    const state = createAppState(
+      {
+        words: ["done"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      {
+        historyStore: historyStore(results),
+        tagStore: {
+          ...tagStore(results, []),
+          setResultTags: (id, tags) => {
+            tagCalls.push({ id, tags });
+            const target = results.find((result) => result.id === id);
+            if (target !== undefined) target.tags = tags;
+            return tags;
+          },
+        },
+        loadStats: () => ({
+          ...statsSnapshot(1),
+          recentResults: results,
+          historyResults: results,
+          tagSummaries: saved.tags.map((tag) => tagSummary(tag, 1)),
+        }),
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "submit", now: 0 });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "done",
+      now: 1_000,
+    });
+    expect(state.screen).toBe("result");
+
+    state.savedResult = saved;
+    await dispatchTerminalEvent(state, { type: "insert", text: "#", now: 2 });
+    expect(state.screen).toBe("tagEditor");
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "Daily",
+      now: 3,
+    });
+    await dispatchTerminalEvent(state, { type: "submit", now: 4 });
+
+    expect(state.screen).toBe("result");
+    expect(tagCalls).toEqual([{ id: "result-flow", tags: ["Daily"] }]);
+    expect(state.savedResult?.tags).toEqual(["Daily"]);
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "s", now: 5 });
+    expect(state.screen).toBe("stats");
+    expect(state.stats?.tagSummaries.map((tag) => tag.name)).toEqual(["Daily"]);
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("Stats");
+
+    await dispatchTerminalEvent(state, { type: "cancel", now: 6 });
+    expect(state.screen).toBe("result");
+  });
+
+  it("starts missed-word practice from a saved result", async () => {
+    const saved = savedResult("result-a", 70, []);
+    const practiceWordsById = new Map([["result-a", ["missed", "weak"]]]);
+    const practiceLookups: string[] = [];
+    const resolvedConfigs: TuiConfig[] = [];
+    const state = createAppState(
+      {
+        words: ["done"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      {
+        historyStore: {
+          ...historyStore([saved]),
+          getPracticeWords: (id) => {
+            practiceLookups.push(id);
+            return practiceWordsById.get(id) ?? [];
+          },
+        },
+        resolveEngineOptions: async (config) => {
+          resolvedConfigs.push(config);
+          const words = practiceWordsById.get(config.practiceResultId ?? "");
+          if (words === undefined) throw new Error("practice words missing");
+          return {
+            generated: {
+              source: "custom",
+              words,
+              targetText: words.join(" "),
+            },
+            config: {
+              mode: "custom",
+              mode2: words.length,
+              language: config.language,
+            },
+          };
+        },
+      },
+    );
+    state.screen = "result";
+    state.savedResult = saved;
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "p", now: 0 });
+
+    expect(practiceLookups).toEqual(["result-a"]);
+    expect(state.screen).toBe("test");
+    expect(state.config).toMatchObject({
+      mode: "custom",
+      practiceMissed: true,
+      practiceResultId: "result-a",
+    });
+    expect(resolvedConfigs[0]).toMatchObject({
+      mode: "custom",
+      practiceMissed: true,
+      practiceResultId: "result-a",
+    });
+    expect(state.engine.getState().target).toBe("missed weak");
   });
 
   it("continues quote tests through the resolver instead of reusing words", async () => {
@@ -1167,6 +1323,53 @@ describe("TUI app state", () => {
     expect(deleted).toEqual(["result-a"]);
     expect(state.savedResult).toBeNull();
     expect(state.history.results).toEqual([]);
+  });
+
+  it("deletes directly from history detail and returns to history", async () => {
+    const first = savedResult("result-a", 70, ["Daily"]);
+    const second = savedResult("result-b", 82, ["Warmup"]);
+    const deleted: string[] = [];
+    let rows = [first, second];
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      {
+        historyStore: {
+          search: () => ({ results: rows, totalCount: rows.length }),
+          getResult: (id) => rows.find((saved) => saved.id === id) ?? null,
+          deleteResult: (id) => {
+            deleted.push(id);
+            rows = rows.filter((saved) => saved.id !== id);
+            return true;
+          },
+          exportResult: async (id) => ({
+            ok: true,
+            path: `/tmp/${id}.json`,
+            bytes: 42,
+          }),
+        },
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "h", now: 0 });
+    await dispatchTerminalEvent(state, { type: "submit", now: 1 });
+    expect(state.screen).toBe("resultDetail");
+    expect(state.history.detail?.id).toBe("result-a");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "d", now: 2 });
+    expect(state.history.pendingDeleteId).toBe("result-a");
+    await dispatchTerminalEvent(state, { type: "insert", text: "y", now: 3 });
+
+    expect(state.screen).toBe("history");
+    expect(deleted).toEqual(["result-a"]);
+    expect(state.history.detail).toBeNull();
+    expect(state.history.status).toBe("deleted result-a");
+    expect(state.history.results.map((saved) => saved.id)).toEqual([
+      "result-b",
+    ]);
   });
 
   it("does not show stale result details for deleted rows", async () => {

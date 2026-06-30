@@ -58,4 +58,24 @@ describe("history filter parser", () => {
       errors: [],
     });
   });
+
+  it("parses aliases, single quotes and escaped quoted values", () => {
+    expect(
+      parseHistoryFilter(
+        String.raw`language:english minwpm:50 maxwpm:120 minacc:96 pb:on pb:no tag:'single quoted' tag:"escaped \"tag\""`,
+      ),
+    ).toEqual({
+      filter: {
+        language: "english",
+        tags: ["single quoted", 'escaped "tag"'],
+        tagMatch: "all",
+        minWpm: 50,
+        maxWpm: 120,
+        minAccuracy: 96,
+        pbOnly: false,
+      },
+      sort: undefined,
+      errors: [],
+    });
+  });
 });

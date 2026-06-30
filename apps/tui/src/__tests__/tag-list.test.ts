@@ -31,4 +31,14 @@ describe("tag list helpers", () => {
       '["needs,escape","space tag"]',
     );
   });
+
+  it("caps tag count, truncates long names and parses newline input", () => {
+    const manyTags = Array.from({ length: 25 }, (_, index) => `tag-${index}`);
+    expect(normalizeTagList(manyTags)).toHaveLength(20);
+    expect(normalizeTagList(["x".repeat(45)])).toEqual(["x".repeat(40)]);
+    expect(parseTagListInput("Daily\nFocus\nDaily")).toEqual([
+      "Daily",
+      "Focus",
+    ]);
+  });
 });
