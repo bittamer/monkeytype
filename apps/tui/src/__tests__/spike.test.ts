@@ -767,6 +767,35 @@ describe("TUI asset options", () => {
     expect(stderr.output()).toBe("");
   });
 
+  it("falls back when an interactive terminal reports zero dimensions", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
+    const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
+    process.env["MONKEYTYPE_TUI_DATA_DIR"] = dataDir;
+    const stdin = createInteractiveInput("q");
+    const stdout = createInteractiveOutput();
+    stdout.columns = 0;
+    stdout.rows = 0;
+
+    try {
+      await runSpikeTui({
+        argv: ["--no-config", "--color-mode", "none"],
+        stdin,
+        stdout,
+        stderr: createBufferedStream(),
+        now: () => 0,
+      });
+    } finally {
+      if (oldDataDir === undefined) {
+        delete process.env["MONKEYTYPE_TUI_DATA_DIR"];
+      } else {
+        process.env["MONKEYTYPE_TUI_DATA_DIR"] = oldDataDir;
+      }
+    }
+
+    expect(stdout.output()).toContain("Dashboard");
+    expect(stdout.output()).toContain("enter test");
+  });
+
   it("cleans up raw mode when interactive startup fails", async () => {
     const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
     const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];

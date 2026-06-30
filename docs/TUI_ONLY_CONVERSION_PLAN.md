@@ -912,7 +912,7 @@ Run source-mode asset fallback:
 
 ```sh
 rm -rf apps/tui/dist
-pnpm --filter @monkeytype/tui dev -- --no-config --self-test --words 5 --color-mode none
+pnpm --filter @monkeytype/tui dev --no-config --self-test --words 5 --color-mode none
 ```
 
 Run built-mode asset loading:

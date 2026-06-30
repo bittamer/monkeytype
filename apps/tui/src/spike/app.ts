@@ -707,8 +707,8 @@ function renderOptions(
 ): RenderOptions {
   const colorMode = terminalColorMode(state.config, options.stdout);
   return {
-    columns: options.stdout.columns ?? 80,
-    rows: options.stdout.rows ?? 24,
+    columns: terminalDimension(options.stdout.columns, 80),
+    rows: terminalDimension(options.stdout.rows, 24),
     color: colorMode !== "none",
     colorMode,
     theme: options.theme,
@@ -717,6 +717,16 @@ function renderOptions(
     showCommandHints: state.config.showCommandHints,
     now: options.now(),
   };
+}
+
+function terminalDimension(
+  value: number | undefined,
+  fallback: number,
+): number {
+  if (value === undefined || !Number.isFinite(value) || value <= 0) {
+    return fallback;
+  }
+  return value;
 }
 
 function terminalColorMode(

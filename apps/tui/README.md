@@ -44,7 +44,8 @@ monkeytype-tui --self-test
 
 `--result-tag` accepts comma-separated tags when saving a result.
 `--history --tag` accepts the same comma-separated form and matches results
-that have every requested tag.
+that have every requested tag. Use JSON array syntax for tags containing spaces
+or commas, for example `--tag '["space tag","needs,escape"]'`.
 
 `--save-config` writes config and exits cleanly in noninteractive shells. Combine
 it with `--show-config` to both save and print the resolved config.

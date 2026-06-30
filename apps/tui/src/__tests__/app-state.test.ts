@@ -1980,6 +1980,18 @@ describe("TUI time rendering", () => {
         ),
       ),
     ).toContain("current  custom 2  english");
+    expect(
+      stripAnsi(
+        renderApp(
+          createAppState(resolvedOptions("quote", 12, 3), {
+            ...defaultTuiConfig,
+            mode: "quote",
+            quoteId: 12,
+          }),
+          { columns: 80, rows: 24, color: false },
+        ),
+      ),
+    ).toContain("current  quote 12  english");
 
     await dispatchTerminalEvent(state, { type: "insert", text: "s", now: 0 });
     expect(
@@ -1993,11 +2005,16 @@ describe("TUI time rendering", () => {
     expect(settings).toContain("[1 test]");
 
     await dispatchTerminalEvent(state, { type: "openHelp", now: 1_000 });
-    const help = stripAnsi(renderApp(state, { columns: 80, color: false }));
+    const help = stripAnsi(
+      renderApp(state, { columns: 80, rows: 24, color: false }),
+    );
     expect(help).toContain("terminal notes");
-    expect(help).toContain("o or c          export filtered history");
-    expect(help).toContain("n/f/x           new/free/end session");
+    expect(help).toContain(
+      "history: / filter, o or c          export filtered history",
+    );
+    expect(help).toContain("sessions: n/f/x           new/free/end session");
     expect(help).toContain("a               stats chart mode");
+    expect(help).not.toContain("... more");
 
     await dispatchTerminalEvent(state, {
       type: "openCommandPalette",

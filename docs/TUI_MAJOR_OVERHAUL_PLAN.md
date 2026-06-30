@@ -13,16 +13,18 @@ The target app should feel like a real daily typing tool, not only a terminal wr
 - Runtime source stays in `apps/tui/src`.
 - Shared runtime packages stay in `packages`.
 
-## Current Baseline
+## Original Baseline
 
-Relevant current package split:
+This section captures the state when the overhaul plan was written. The implementation record near the end of this document lists the completed checkpoints.
+
+Original relevant package split:
 
 - `apps/tui`: CLI, interactive app loop, renderers, screens, config, app state.
 - `packages/typing-core`: typing engine, generated tests, result building, chart data.
 - `packages/local-user-data`: SQLite result persistence, local stats, tags, custom text, favorites, replay events.
 - `packages/terminal-assets`: local languages, quotes, themes.
 
-Current strengths:
+Original strengths:
 
 - Interactive main menu, test, result, stats, settings, help, command palette.
 - Persistent result storage.
@@ -32,7 +34,7 @@ Current strengths:
 - Config persistence.
 - Package smoke test and TUI dependency closure checks.
 
-Current gaps:
+Original gaps addressed by the implemented overhaul:
 
 - Stats page is dense but shallow.
 - Tags are not first-class interactively.
@@ -1742,7 +1744,7 @@ After Milestone 2, implement dashboard/navigation, then history/detail, then tag
 
 ## Implementation Record
 
-This plan has been implemented through the terminal compatibility and documentation pass on branch `feature/tui-overhaul-plan`.
+This plan has been implemented through the testing strategy and release-readiness pass on branch `feature/tui-overhaul-plan`.
 
 Verified checkpoints:
 
@@ -1759,6 +1761,8 @@ Verified checkpoints:
 - `a889b17fd` Add TUI custom text and quote library.
 - `1e2480e9f` Add TUI data export actions.
 - `3ae36044e` Improve TUI terminal compatibility.
+- `6216c754d` Update TUI documentation and help.
+- `bb279fed2` Expand TUI overhaul test coverage.
 
 Current user-facing docs:
 

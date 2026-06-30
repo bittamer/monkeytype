@@ -43,6 +43,7 @@ describe("TUI stats screen", () => {
     expect(renderedTab("trends")).toContain("trend summary");
     expect(renderedTab("distribution")).toContain("wpm histogram");
     expect(renderedTab("accuracy")).toContain("error rate");
+    expect(renderedTab("accuracy")).toContain("by options");
     expect(renderedTab("weak")).toContain("weak words");
     expect(renderedTab("calendar")).toContain("recent days");
     expect(renderedTab("compare")).toContain("#daily");

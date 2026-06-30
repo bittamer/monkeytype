@@ -122,9 +122,10 @@ CLI examples:
 monkeytype-tui --result-tag daily,practice
 monkeytype-tui --history --tag daily --tag practice
 monkeytype-tui --history --tag daily,practice
+monkeytype-tui --history --tag '["space tag","needs,escape"]'
 ```
 
-Repeated `--tag` and comma-separated `--tag` values both work. History/export filters require every requested tag. Deleting a tag removes that label from results; it does not delete the results.
+Repeated `--tag` and comma-separated `--tag` values both work. Use JSON array syntax for tags containing spaces or commas. History/export filters require every requested tag. Deleting a tag removes that label from results; it does not delete the results.
 
 ## History
 

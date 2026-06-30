@@ -272,7 +272,7 @@ function renderAccuracy(
     ),
     "",
     ...renderSection(
-      "stop on error",
+      "by options",
       groupRows(optionGroups(stats.historyResults), childOptions(options)),
       options,
     ),

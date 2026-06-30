@@ -203,7 +203,11 @@ function lastResultLines(result: TypingResult): string[] {
 function currentModeDetail(config: TuiConfig): string {
   if (config.mode === "time") return `${config.time}s`;
   if (config.mode === "words") return String(config.words);
-  if (config.mode === "quote") return quoteLengthName(config.quoteLength);
+  if (config.mode === "quote") {
+    return config.quoteId === null
+      ? quoteLengthName(config.quoteLength)
+      : String(config.quoteId);
+  }
   if (config.mode === "custom") {
     if (config.customText !== null) {
       return String(
