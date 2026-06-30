@@ -80,6 +80,15 @@ export type SpikeTuiOptions = {
   now: () => number;
 };
 
+class CliRuntimeError extends Error {
+  public readonly exitCode = 1;
+
+  public constructor(message: string) {
+    super(message);
+    this.name = "CliRuntimeError";
+  }
+}
+
 export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
   const parsed = parseArgsOrExit(options);
   if (parsed === null) return;
@@ -172,7 +181,7 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
       resultStore?.close();
     }
   } catch (error) {
-    if (error instanceof CliArgumentError) {
+    if (error instanceof CliArgumentError || error instanceof CliRuntimeError) {
       options.stderr.write(`${error.message}\n`);
       process.exitCode = error.exitCode;
       return;
@@ -760,7 +769,7 @@ async function renderStoredResults(
   options: SpikeTuiOptions,
   parsed: ParsedTuiArgs,
 ): Promise<void> {
-  const store = await openResultStore();
+  const store = await openResultStoreOrCliError();
   try {
     if (parsed.activity) {
       options.stdout.write(renderActivity(store));
@@ -819,7 +828,7 @@ async function runLocalDataAction(
     return false;
   }
 
-  const store = await openResultStore();
+  const store = await openResultStoreOrCliError();
   try {
     if (parsed.listCustomTexts) {
       options.stdout.write(renderCustomTexts(store.listCustomTexts()));
@@ -883,7 +892,7 @@ async function runDataExportAction(
     );
   }
 
-  const store = await openResultStore();
+  const store = await openResultStoreOrCliError();
   try {
     if (parsed.exportHistory) {
       const body = store.exportResults(
@@ -947,8 +956,12 @@ async function writeCliExport(
   body: string,
 ): Promise<string> {
   const exportPath = path.resolve(requestedPath ?? defaultName);
-  await mkdir(path.dirname(exportPath), { recursive: true });
-  await writeFile(exportPath, body, "utf8");
+  try {
+    await mkdir(path.dirname(exportPath), { recursive: true });
+    await writeFile(exportPath, body, "utf8");
+  } catch (error) {
+    throw cliRuntimeError("Could not write export", error);
+  }
   return exportPath;
 }
 
@@ -960,18 +973,20 @@ async function runConfigAction(
 ): Promise<boolean> {
   if (parsed.importConfigPath !== undefined) {
     const imported = await readImportConfig(parsed.importConfigPath);
-    const loaded = await loadTuiConfig({ cliPath: parsed.configPath });
-    await saveTuiConfig(imported, loaded.path);
+    const loaded = await loadTuiConfigOrCliError({
+      cliPath: parsed.configPath,
+    });
+    await saveTuiConfigOrCliError(imported, loaded.path);
     options.stdout.write(`Config imported: ${loaded.path}\n`);
     return true;
   }
 
   if (parsed.saveConfig) {
-    await saveTuiConfig(config, configPath);
+    await saveTuiConfigOrCliError(config, configPath);
   }
 
   if (parsed.exportConfigPath !== undefined) {
-    await saveTuiConfig(config, parsed.exportConfigPath);
+    await saveTuiConfigOrCliError(config, parsed.exportConfigPath);
     options.stdout.write(`Config exported: ${parsed.exportConfigPath}\n`);
     return true;
   }
@@ -987,6 +1002,43 @@ async function runConfigAction(
   }
 
   return false;
+}
+
+async function openResultStoreOrCliError(): Promise<ResultStore> {
+  try {
+    return await openResultStore();
+  } catch (error) {
+    throw cliRuntimeError("Could not open local data store", error);
+  }
+}
+
+async function loadTuiConfigOrCliError(
+  options: Parameters<typeof loadTuiConfig>[0],
+): ReturnType<typeof loadTuiConfig> {
+  try {
+    return await loadTuiConfig(options);
+  } catch (error) {
+    throw cliRuntimeError("Could not load config", error);
+  }
+}
+
+async function saveTuiConfigOrCliError(
+  config: TuiConfig,
+  configPath: string,
+): Promise<void> {
+  try {
+    await saveTuiConfig(config, configPath);
+  } catch (error) {
+    throw cliRuntimeError("Could not save config", error);
+  }
+}
+
+function cliRuntimeError(message: string, error: unknown): CliRuntimeError {
+  return new CliRuntimeError(`${message}: ${errorMessage(error)}`);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 async function saveCustomText(
@@ -1022,7 +1074,7 @@ async function openResultStoreForConfig(
   ) {
     return null;
   }
-  return await openResultStore();
+  return await openResultStoreOrCliError();
 }
 
 function renderHistory(results: SavedResult[]): string {
@@ -1148,7 +1200,7 @@ async function resolveRuntimeConfig(
         config: cloneTuiConfig(),
         path: resolveConfigPath({ cliPath: parsed.configPath }),
       }
-    : await loadTuiConfig({ cliPath: parsed.configPath });
+    : await loadTuiConfigOrCliError({ cliPath: parsed.configPath });
   const config = loaded.config;
   const withOverrides = applyCliOverrides(config, parsed.overrides);
   if (parsed.customTextFile !== undefined) {
@@ -1201,7 +1253,7 @@ async function readImportConfig(filePath: string): Promise<TuiConfig> {
     if (isNotFoundError(error)) {
       throw new CliArgumentError(`Config import file not found: ${filePath}`);
     }
-    throw error;
+    throw cliRuntimeError("Could not read config import file", error);
   }
   return normalizeStoredConfig(parsed);
 }
@@ -1225,7 +1277,7 @@ async function readLimitedTextFile(filePath: string): Promise<string> {
     if (isNotFoundError(error)) {
       throw new CliArgumentError(`Custom text file not found: ${filePath}`);
     }
-    throw error;
+    throw cliRuntimeError("Could not read custom text file", error);
   }
   if (text.trim().length === 0) {
     throw new CliArgumentError("Custom text file is empty");

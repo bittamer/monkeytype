@@ -687,6 +687,87 @@ describe("TUI asset options", () => {
     );
   });
 
+  it("prints local filesystem errors without a stack trace", async () => {
+    const dataDirParent = await mkdtemp(
+      path.join(tmpdir(), "monkeytype-tui-data-parent-"),
+    );
+    const configDirParent = await mkdtemp(
+      path.join(tmpdir(), "monkeytype-tui-config-parent-"),
+    );
+    const exportDir = await mkdtemp(
+      path.join(tmpdir(), "monkeytype-tui-export-dir-"),
+    );
+    const dataFilePath = path.join(dataDirParent, "not-dir");
+    const configFilePath = path.join(configDirParent, "not-dir");
+    await writeFile(dataFilePath, "", "utf8");
+    await writeFile(configFilePath, "", "utf8");
+
+    const oldExitCode = process.exitCode;
+    const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
+    const historyErr = createBufferedStream();
+    const configErr = createBufferedStream();
+    const exportErr = createBufferedStream();
+
+    try {
+      process.exitCode = undefined;
+      process.env["MONKEYTYPE_TUI_DATA_DIR"] = dataFilePath;
+      await runSpikeTui({
+        argv: ["--history"],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: createBufferedStream(),
+        stderr: historyErr,
+        now: () => 0,
+      });
+      expect(process.exitCode).toBe(1);
+
+      process.exitCode = undefined;
+      await runSpikeTui({
+        argv: [
+          "--config",
+          path.join(configFilePath, "config.json"),
+          "--save-config",
+        ],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: createBufferedStream(),
+        stderr: configErr,
+        now: () => 0,
+      });
+      expect(process.exitCode).toBe(1);
+
+      process.exitCode = undefined;
+      process.env["MONKEYTYPE_TUI_DATA_DIR"] = await mkdtemp(
+        path.join(tmpdir(), "monkeytype-tui-data-"),
+      );
+      await runSpikeTui({
+        argv: ["--export-stats", "--export-output", exportDir],
+        stdin: { isTTY: false } as NodeJS.ReadStream,
+        stdout: createBufferedStream(),
+        stderr: exportErr,
+        now: () => 0,
+      });
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = oldExitCode;
+      if (oldDataDir === undefined) {
+        delete process.env["MONKEYTYPE_TUI_DATA_DIR"];
+      } else {
+        process.env["MONKEYTYPE_TUI_DATA_DIR"] = oldDataDir;
+      }
+    }
+
+    expect(historyErr.output()).toContain("Could not open local data store:");
+    expect(configErr.output()).toContain("Could not load config:");
+    expect(exportErr.output()).toContain("Could not write export:");
+    for (const output of [
+      historyErr.output(),
+      configErr.output(),
+      exportErr.output(),
+    ]) {
+      expect(output).not.toContain("Node.js");
+      expect(output).not.toContain(" at async ");
+    }
+  });
+
   it("prints expanded help for local data and library actions", async () => {
     const helpOut = createBufferedStream();
 
