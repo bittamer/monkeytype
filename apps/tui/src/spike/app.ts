@@ -43,10 +43,12 @@ import {
   openSavedResultTagEditor,
   refreshAppStats,
   refreshHistory,
+  refreshSessions,
   refreshTags,
   tickAppState,
   type TuiAppState,
   type TuiHistoryStore,
+  type TuiSessionStore,
   type TuiTagStore,
   type TuiStatsSnapshot,
 } from "../state/app-state.js";
@@ -230,6 +232,7 @@ async function runInteractive(
     loadStats: () => loadStatsSnapshot(resultStore, dataPaths.databasePath),
     historyStore: createHistoryStore(resultStore, dataPaths.dataDir),
     tagStore: createTagStore(resultStore),
+    sessionStore: createSessionStore(resultStore),
   });
   let savedResultId: string | null = null;
   let resultSavingDisabled = false;
@@ -260,6 +263,7 @@ async function runInteractive(
         practiceWords: practiceWordsFromSnapshot(snapshot),
         tags: mergeTags(state.config.defaultResultTags, options.resultTags),
         eventLog: snapshot.eventLog,
+        sessionId: state.session.active?.id ?? null,
       });
       savedResultId = saved.id;
       state.savedResult = saved;
@@ -267,6 +271,7 @@ async function runInteractive(
       refreshAppStats(state);
       refreshHistory(state);
       refreshTags(state);
+      refreshSessions(state);
       if (state.config.promptForTagsAfterTest) {
         openSavedResultTagEditor(state);
       }
@@ -487,6 +492,19 @@ function createTagStore(store: ResultStore | null): TuiTagStore | undefined {
     setResultTags: (id, tags) => store.setResultTags(id, tags),
     renameTag: (oldName, newName) => store.renameTag(oldName, newName),
     deleteTag: (name) => store.deleteTag(name),
+  };
+}
+
+function createSessionStore(
+  store: ResultStore | null,
+): TuiSessionStore | undefined {
+  if (store === null) return undefined;
+  return {
+    getActive: () => store.getActiveSession(),
+    list: () => store.listSessions(20),
+    create: (input) => store.createSession(input),
+    complete: (id) => store.completeSession(id),
+    getSummary: (id) => store.getSessionSummary(id),
   };
 }
 

@@ -151,6 +151,11 @@ describe("result store", () => {
     const store = await openResultStore({ databasePath });
 
     expect(store.listResults()).toEqual([]);
+    expect(store.listSessions()).toEqual([]);
+    expect(store.createSession({ plannedTests: 1 })).toMatchObject({
+      plannedTests: 1,
+      mode: "fixed-tests",
+    });
 
     store.close();
   });
@@ -479,6 +484,81 @@ describe("result store", () => {
     expect(store.listStatsResults()).toHaveLength(505);
     expect(store.listStatsResults().at(0)?.id).toBe("result-1");
     expect(store.listStatsResults().at(-1)?.id).toBe("result-505");
+
+    store.close();
+  });
+
+  it("creates sessions, attaches results transactionally and summarizes them", async () => {
+    const store = await openResultStore({
+      databasePath: await tempDb(),
+      now: fixedDates(),
+      id: sequenceIds(),
+    });
+
+    const session = store.createSession({
+      name: "Daily practice",
+      plannedTests: 2,
+      tags: ["daily", "practice"],
+    });
+    expect(() => store.createSession({ name: "Second" })).toThrow(
+      "Session already active",
+    );
+    const first = store.saveResult(
+      result({ wpm: 60, accuracy: 95, durationSeconds: 10 }),
+      { sessionId: session.id },
+    );
+    const second = store.saveResult(
+      result({ wpm: 90, accuracy: 99, durationSeconds: 20 }),
+      { sessionId: session.id },
+    );
+
+    expect(store.getActiveSession()).toMatchObject({
+      id: session.id,
+      plannedTests: 2,
+      tags: ["daily", "practice"],
+    });
+    expect(store.listSessions()[0]?.id).toBe(session.id);
+    expect(
+      store.getSessionResults(session.id).map((saved) => saved.id),
+    ).toEqual([first.id, second.id]);
+    expect(store.getSessionSummary(session.id)).toMatchObject({
+      resultCount: 2,
+      totalSeconds: 30,
+      averageWpm: 75,
+      bestWpm: 90,
+      averageAccuracy: 97,
+      lastResultAt: second.createdAt,
+    });
+    expect(store.getSessionSummary(session.id)?.wpmHistory).toEqual([
+      {
+        resultId: first.id,
+        createdAt: first.createdAt,
+        wpm: 60,
+        rawWpm: 82,
+      },
+      {
+        resultId: second.id,
+        createdAt: second.createdAt,
+        wpm: 90,
+        rawWpm: 82,
+      },
+    ]);
+
+    expect(store.deleteResult(second.id)).toBe(true);
+    expect(store.getSessionSummary(session.id)).toMatchObject({
+      resultCount: 1,
+      totalSeconds: 10,
+      averageWpm: 60,
+      bestWpm: 60,
+    });
+
+    const completed = store.completeSession(session.id);
+    expect(completed?.completedAt).not.toBeNull();
+    expect(store.getActiveSession()).toBeNull();
+    expect(() =>
+      store.saveResult(result({ wpm: 100 }), { sessionId: session.id }),
+    ).toThrow("Cannot attach result to completed session");
+    expect(store.countResults()).toBe(1);
 
     store.close();
   });

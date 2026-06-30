@@ -3,15 +3,22 @@ import {
   type TypingEngineOptions,
   type TypingResult,
 } from "@monkeytype/typing-core";
-import type { SavedResult, TagSummary } from "@monkeytype/local-user-data";
+import type {
+  SavedResult,
+  SavedSession,
+  SessionSummary,
+  TagSummary,
+} from "@monkeytype/local-user-data";
 import { describe, expect, it } from "vitest";
 import { defaultTuiConfig, type TuiConfig } from "../config.js";
 import {
   createAppState,
   dispatchTerminalEvent,
   moveDashboardRecentCursor,
+  refreshSessions,
   tickAppState,
   type TuiHistoryStore,
+  type TuiSessionStore,
   type TuiTagStore,
   type TuiStatsSnapshot,
 } from "../state/app-state.js";
@@ -502,6 +509,107 @@ describe("TUI app state", () => {
 
     moveDashboardRecentCursor(state, -99, 2);
     expect(state.lists.dashboardRecent).toEqual({ cursor: 0, offset: 0 });
+  });
+
+  it("opens sessions, starts fixed practice and ends from result", async () => {
+    const store = sessionStore();
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      { sessionStore: store, loadStats: () => statsSnapshot(1) },
+    );
+
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("p sessions");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "p", now: 0 });
+    expect(state.screen).toBe("sessions");
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("Sessions");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "n", now: 1 });
+    expect(state.screen).toBe("test");
+    expect(state.session.active).toMatchObject({
+      name: "10 test session",
+      plannedTests: 10,
+    });
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "one", now: 2 });
+    expect(state.screen).toBe("result");
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("x end session");
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("s summary");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "s", now: 3 });
+    expect(state.screen).toBe("sessions");
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("Sessions");
+    await dispatchTerminalEvent(state, { type: "submit", now: 4 });
+    expect(state.screen).toBe("test");
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: state.engine.getState().target,
+      now: 5,
+    });
+    expect(state.screen).toBe("result");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "x", now: 6 });
+    expect(state.screen).toBe("sessions");
+    expect(state.session.active).toBeNull();
+    expect(state.session.status).toContain("ended");
+    expect(store.completed).toEqual(["session-1"]);
+    expect(
+      stripAnsi(renderApp(state, { columns: 30, color: false }))
+        .split("\n")
+        .every((line) => cellWidth(line) <= 30),
+    ).toBe(true);
+  });
+
+  it("recomputes ended session summary on session refresh", () => {
+    const completed: SavedSession = {
+      id: "session-ended",
+      name: "Ended",
+      createdAt: "2026-06-23T00:00:00.000Z",
+      completedAt: "2026-06-23T00:01:00.000Z",
+      plannedTests: 2,
+      plannedSeconds: null,
+      mode: "fixed-tests",
+      tags: [],
+    };
+    let resultCount = 2;
+    const store: TuiSessionStore = {
+      getActive: () => null,
+      list: () => [completed],
+      create: () => completed,
+      complete: () => completed,
+      getSummary: () => ({
+        ...sessionSummary(completed),
+        resultCount,
+      }),
+    };
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      { sessionStore: store },
+    );
+    state.session.summary = store.getSummary(completed.id);
+
+    resultCount = 1;
+    refreshSessions(state);
+
+    expect(state.session.summary?.resultCount).toBe(1);
   });
 
   it("browses, filters, opens, exports and deletes history results", async () => {
@@ -1293,6 +1401,67 @@ function tagStore(
       const index = summaries.findIndex((summary) => summary.name === name);
       if (index !== -1) summaries.splice(index, 1);
     },
+  };
+}
+
+function sessionStore(): TuiSessionStore & { completed: string[] } {
+  const sessions: SavedSession[] = [];
+  const completed: string[] = [];
+  return {
+    completed,
+    getActive: () =>
+      sessions.find((session) => session.completedAt === null) ?? null,
+    list: () => sessions,
+    create: (input) => {
+      const session: SavedSession = {
+        id: `session-${sessions.length + 1}`,
+        name: input.name ?? null,
+        createdAt: "2026-06-23T00:00:00.000Z",
+        completedAt: null,
+        plannedTests: input.plannedTests ?? null,
+        plannedSeconds: input.plannedSeconds ?? null,
+        mode: input.mode ?? "free",
+        tags: input.tags ?? [],
+      };
+      sessions.unshift(session);
+      return session;
+    },
+    complete: (id) => {
+      const session = sessions.find((item) => item.id === id);
+      if (session === undefined) return null;
+      session.completedAt = "2026-06-23T00:01:00.000Z";
+      completed.push(id);
+      return session;
+    },
+    getSummary: (id) => {
+      const session = sessions.find((item) => item.id === id);
+      if (session === undefined) return null;
+      return sessionSummary(session);
+    },
+  };
+}
+
+function sessionSummary(session: SavedSession): SessionSummary {
+  return {
+    session,
+    resultCount: session.completedAt === null ? 0 : 1,
+    totalSeconds: session.completedAt === null ? 0 : 30,
+    averageWpm: session.completedAt === null ? 0 : 70,
+    bestWpm: session.completedAt === null ? 0 : 70,
+    averageAccuracy: session.completedAt === null ? 0 : 98,
+    lastResultAt:
+      session.completedAt === null ? null : "2026-06-23T00:00:30.000Z",
+    wpmHistory:
+      session.completedAt === null
+        ? []
+        : [
+            {
+              resultId: "result-1",
+              createdAt: "2026-06-23T00:00:30.000Z",
+              wpm: 70,
+              rawWpm: 72,
+            },
+          ],
   };
 }
 

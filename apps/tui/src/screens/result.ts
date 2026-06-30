@@ -1,4 +1,5 @@
 import type { EngineSnapshot } from "@monkeytype/typing-core";
+import type { SessionSummary } from "@monkeytype/local-user-data";
 import { colorize } from "../spike/ansi.js";
 import { renderScreen } from "./layout.js";
 import { renderResultChart } from "./result-chart.js";
@@ -9,6 +10,8 @@ export type ResultRenderOptions = RenderOptions;
 export type ResultScreenState = {
   tagsAvailable?: boolean;
   tagStatus?: string | null;
+  sessionSummary?: SessionSummary | null;
+  sessionActive?: boolean;
 };
 
 export function renderResultScreen(
@@ -26,24 +29,45 @@ export function renderResultScreen(
           "",
           ...resultLines(snapshot, options),
           "",
+          ...sessionLines(state.sessionSummary, state.sessionActive === true),
           ...(state.tagStatus === null || state.tagStatus === undefined
             ? []
             : [colorize(state.tagStatus, "sub", options), ""]),
-          resultFooter(state.tagsAvailable === true),
+          resultFooter(
+            state.tagsAvailable === true,
+            state.sessionActive === true,
+          ),
         ];
 
   return renderScreen(lines, options);
 }
 
-function resultFooter(tagsAvailable: boolean): string {
+function resultFooter(tagsAvailable: boolean, sessionActive: boolean): string {
   return [
     "c continue",
     "enter/tab redo",
-    "s stats",
+    sessionActive ? "s summary" : "s stats",
     ...(tagsAvailable ? ["# tags"] : []),
+    ...(sessionActive ? ["x end session"] : []),
     "m menu",
     "esc/ctrl+c quit",
   ].join("  ");
+}
+
+function sessionLines(
+  summary: SessionSummary | null | undefined,
+  active: boolean,
+): string[] {
+  if (!active || summary === null || summary === undefined) return [];
+  const planned = summary.session.plannedTests;
+  const progress =
+    planned === null
+      ? `${summary.resultCount} tests`
+      : `${summary.resultCount}/${planned} tests`;
+  return [
+    `session ${summary.session.name ?? summary.session.mode}  ${progress}  avg ${summary.averageWpm.toFixed(2)}  best ${summary.bestWpm.toFixed(2)}`,
+    "",
+  ];
 }
 
 function resultLines(

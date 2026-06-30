@@ -14,6 +14,8 @@ import type {
   ResultSearchOptions,
   ResultSort,
   SavedResult,
+  SavedSession,
+  SessionSummary,
   TagSummary,
   WeakWord,
   WpmDistributionBucket,
@@ -46,6 +48,7 @@ export type TuiScreen =
   | "resultDetail"
   | "tags"
   | "tagEditor"
+  | "sessions"
   | "settings"
   | "help"
   | "commandPalette";
@@ -64,6 +67,7 @@ export type TuiAppState = {
   stats: TuiStatsSnapshot | null;
   history: TuiHistoryState;
   tags: TuiTagState;
+  session: TuiSessionState;
   savedResult: SavedResult | null;
   resultStatus: string | null;
   contentSeed: number;
@@ -71,6 +75,7 @@ export type TuiAppState = {
   loadStats?: TuiStatsLoader;
   historyStore?: TuiHistoryStore;
   tagStore?: TuiTagStore;
+  sessionStore?: TuiSessionStore;
   statsChartMode: TuiStatsChartMode;
   statsTab: TuiStatsTab;
 };
@@ -158,6 +163,27 @@ export type TuiTagStore = {
   deleteTag: (name: string) => void;
 };
 
+export type TuiSessionState = {
+  active: SavedSession | null;
+  summary: SessionSummary | null;
+  recent: SavedSession[];
+  status: string | null;
+};
+
+export type TuiSessionStore = {
+  getActive: () => SavedSession | null;
+  list: () => SavedSession[];
+  create: (input: {
+    name?: string | null;
+    plannedTests?: number | null;
+    plannedSeconds?: number | null;
+    mode?: SavedSession["mode"];
+    tags?: string[];
+  }) => SavedSession;
+  complete: (id: string) => SavedSession | null;
+  getSummary: (id: string) => SessionSummary | null;
+};
+
 export type TuiEngineOptionsResolver = (
   config: TuiConfig,
   context: { seed: number; reason: TuiEngineOptionsReason },
@@ -171,6 +197,7 @@ export function createAppState(
     loadStats?: TuiStatsLoader;
     historyStore?: TuiHistoryStore;
     tagStore?: TuiTagStore;
+    sessionStore?: TuiSessionStore;
   } = {},
 ): TuiAppState {
   return {
@@ -187,6 +214,7 @@ export function createAppState(
     stats: options.loadStats?.() ?? null,
     history: createHistoryState(),
     tags: createTagState(),
+    session: createSessionState(options.sessionStore),
     savedResult: null,
     resultStatus: null,
     contentSeed: 0,
@@ -194,6 +222,7 @@ export function createAppState(
     loadStats: options.loadStats,
     historyStore: options.historyStore,
     tagStore: options.tagStore,
+    sessionStore: options.sessionStore,
     statsChartMode: "both",
     statsTab: "overview",
   };
@@ -225,6 +254,9 @@ export async function dispatchTerminalEvent(
   }
   if (state.screen === "tagEditor") {
     return dispatchTagEditorEvent(state, event);
+  }
+  if (state.screen === "sessions") {
+    return await dispatchSessionsEvent(state, event);
   }
   if (state.screen === "settings") {
     return await dispatchSettingsEvent(state, event);
@@ -376,6 +408,32 @@ export function refreshTags(state: TuiAppState): void {
       0,
       tagViewportSize(),
     ),
+  };
+}
+
+export function refreshSessions(state: TuiAppState): void {
+  if (state.sessionStore === undefined) {
+    state.session = {
+      ...state.session,
+      active: null,
+      summary: null,
+      recent: [],
+      status: "local sessions unavailable",
+    };
+    return;
+  }
+  const active = state.sessionStore.getActive();
+  const summary =
+    active === null
+      ? state.session.summary === null
+        ? null
+        : state.sessionStore.getSummary(state.session.summary.session.id)
+      : state.sessionStore.getSummary(active.id);
+  state.session = {
+    ...state.session,
+    active,
+    summary,
+    recent: state.sessionStore.list(),
   };
 }
 
@@ -602,6 +660,33 @@ async function dispatchTagsEvent(
       return false;
     case "insert":
       return applyTagsKey(state, event.text);
+    case "openHelp":
+      openOverlay(state, "help");
+      return false;
+    case "openSettings":
+      openOverlay(state, "settings");
+      return false;
+    case "openCommandPalette":
+      openOverlay(state, "commandPalette");
+      return false;
+    case "cancel":
+      goBack(state);
+      return false;
+    default:
+      return false;
+  }
+}
+
+async function dispatchSessionsEvent(
+  state: TuiAppState,
+  event: TerminalInputEvent,
+): Promise<boolean> {
+  switch (event.type) {
+    case "submit":
+      await continueSessionTest(state, event.now);
+      return false;
+    case "insert":
+      return await applySessionsKey(state, event.text, event.now);
     case "openHelp":
       openOverlay(state, "help");
       return false;
@@ -908,6 +993,11 @@ function openTags(state: TuiAppState): void {
   goToScreen(state, "tags", { push: true });
 }
 
+function openSessions(state: TuiAppState): void {
+  refreshSessions(state);
+  goToScreen(state, "sessions", { push: true });
+}
+
 function openHistoryForSelectedTag(state: TuiAppState): void {
   const tag = selectedTag(state);
   if (tag === null) {
@@ -1118,12 +1208,87 @@ function deleteHistoryResult(state: TuiAppState, id: string): void {
   const deleted = state.historyStore.deleteResult(id);
   refreshAppStats(state);
   refreshHistory(state);
+  refreshSessions(state);
   state.history = {
     ...state.history,
     detail: null,
     pendingDeleteId: null,
     status: deleted ? `deleted ${shortId(id)}` : "result not found",
   };
+}
+
+async function startSession(
+  state: TuiAppState,
+  now: number,
+  input: Parameters<TuiSessionStore["create"]>[0],
+): Promise<void> {
+  if (state.sessionStore === undefined) {
+    state.session = { ...state.session, status: "local sessions unavailable" };
+    return;
+  }
+  if (state.session.active === null) {
+    refreshSessions(state);
+  }
+  if (state.session.active !== null) {
+    state.session = {
+      ...state.session,
+      status: "session already active",
+    };
+    await continueSessionTest(state, now);
+    return;
+  }
+  const active = state.sessionStore.create(input);
+  state.session = {
+    ...state.session,
+    active,
+    summary: state.sessionStore.getSummary(active.id),
+    recent: state.sessionStore.list(),
+    status: `started ${active.name ?? "session"}`,
+  };
+  await startTest(state, now);
+}
+
+async function continueSessionTest(
+  state: TuiAppState,
+  now: number,
+): Promise<void> {
+  if (state.session.active === null) {
+    refreshSessions(state);
+  }
+  if (state.session.active === null) {
+    state.session = { ...state.session, status: "no active session" };
+    return;
+  }
+  if (state.engine.getState().status === "complete") {
+    await continueAppState(state, now);
+    return;
+  }
+  await startTest(state, now);
+}
+
+function endActiveSession(state: TuiAppState): void {
+  if (state.sessionStore === undefined) {
+    state.session = { ...state.session, status: "local sessions unavailable" };
+    return;
+  }
+  const active = state.session.active ?? state.sessionStore.getActive();
+  if (active === null) {
+    state.session = { ...state.session, status: "no active session" };
+    goToScreen(state, "sessions", { push: true });
+    return;
+  }
+  const completed = state.sessionStore.complete(active.id);
+  state.session = {
+    ...state.session,
+    active: null,
+    summary: state.sessionStore.getSummary(active.id),
+    recent: state.sessionStore.list(),
+    status:
+      completed === null
+        ? "session not found"
+        : `ended ${completed.name ?? "session"}`,
+  };
+  goToScreen(state, "sessions", { push: true });
 }
 
 async function exportSelectedHistoryResult(state: TuiAppState): Promise<void> {
@@ -1226,6 +1391,9 @@ async function applyDashboardKey(
       return false;
     case "#":
       openTags(state);
+      return false;
+    case "p":
+      openSessions(state);
       return false;
     case "j":
       moveDashboardRecentCursor(state, 1);
@@ -1390,11 +1558,55 @@ async function applyResultKey(
       await continueAppState(state, now);
       return false;
     case "s":
+      if (state.session.active !== null) {
+        refreshSessions(state);
+        goToScreen(state, "sessions", { push: true });
+        return false;
+      }
       openStats(state, "result");
       return false;
     case "#":
     case "t":
       openResultTagEditor(state, state.savedResult);
+      return false;
+    case "x":
+      if (state.session.active === null) return false;
+      endActiveSession(state);
+      return false;
+    case "m":
+      goHome(state);
+      return false;
+    case "q":
+      return true;
+    default:
+      return false;
+  }
+}
+
+async function applySessionsKey(
+  state: TuiAppState,
+  text: string,
+  now: number,
+): Promise<boolean> {
+  switch (text.toLowerCase()) {
+    case "n":
+      await startSession(state, now, {
+        name: "10 test session",
+        plannedTests: 10,
+        mode: "fixed-tests",
+      });
+      return false;
+    case "f":
+      await startSession(state, now, {
+        name: "Free session",
+        mode: "free",
+      });
+      return false;
+    case "c":
+      await continueSessionTest(state, now);
+      return false;
+    case "x":
+      endActiveSession(state);
       return false;
     case "m":
       goHome(state);
@@ -1760,6 +1972,24 @@ function createTagState(): TuiTagState {
     editingResultId: null,
     status: null,
     pendingDeleteTag: null,
+  };
+}
+
+function createSessionState(store?: TuiSessionStore): TuiSessionState {
+  if (store === undefined) {
+    return {
+      active: null,
+      summary: null,
+      recent: [],
+      status: null,
+    };
+  }
+  const active = store.getActive();
+  return {
+    active,
+    summary: active === null ? null : store.getSummary(active.id),
+    recent: store.list(),
+    status: null,
   };
 }
 

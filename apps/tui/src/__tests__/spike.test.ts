@@ -752,6 +752,64 @@ describe("TUI asset options", () => {
     }
   });
 
+  it("associates interactive results with an active session", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
+    const configPath = path.join(dataDir, "config.json");
+    const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
+    process.env["MONKEYTYPE_TUI_DATA_DIR"] = dataDir;
+    await writeFile(
+      configPath,
+      `${JSON.stringify({
+        app: "monkeytype-tui",
+        schemaVersion: 1,
+        config: {
+          ...defaultTuiConfig,
+          mode: "custom",
+          customText: "abc",
+        },
+      })}\n`,
+      "utf8",
+    );
+
+    try {
+      let now = 0;
+      await runSpikeTui({
+        argv: ["--config", configPath, "--color-mode", "none"],
+        stdin: createInteractiveInput("pnabcxq"),
+        stdout: createInteractiveOutput(),
+        stderr: createBufferedStream(),
+        now: () => {
+          now += 1_000;
+          return now;
+        },
+      });
+
+      const store = await openResultStore();
+      try {
+        const session = store.listSessions(1)[0];
+        expect(session).toMatchObject({
+          name: "10 test session",
+          plannedTests: 10,
+        });
+        expect(session?.completedAt).not.toBeNull();
+        expect(
+          session === undefined ? null : store.getSessionSummary(session.id),
+        ).toMatchObject({
+          resultCount: 1,
+          bestWpm: expect.any(Number),
+        });
+      } finally {
+        store.close();
+      }
+    } finally {
+      if (oldDataDir === undefined) {
+        delete process.env["MONKEYTYPE_TUI_DATA_DIR"];
+      } else {
+        process.env["MONKEYTYPE_TUI_DATA_DIR"] = oldDataDir;
+      }
+    }
+  });
+
   it("prompts for result tags after a saved test when configured", async () => {
     const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
     const configPath = path.join(dataDir, "config.json");

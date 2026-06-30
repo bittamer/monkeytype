@@ -160,6 +160,7 @@ function footerActions(
       { key: "s", label: "stats" },
       { key: "h", label: "history" },
       { key: "#", label: "tags" },
+      { key: "p", label: "sessions" },
       { key: "j/k", label: "recent" },
       { key: "q", label: "quit" },
     ];
@@ -169,6 +170,7 @@ function footerActions(
     { key: "s", label: "stats" },
     { key: "h", label: "history" },
     { key: "#", label: "tags" },
+    { key: "p", label: "sessions" },
     { key: "g", label: "settings" },
     { key: "?", label: "help" },
     { key: "ctrl+k", label: "commands" },

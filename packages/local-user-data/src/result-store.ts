@@ -17,6 +17,7 @@ export type ResultContext = {
   practiceWords?: string[];
   tags?: string[];
   eventLog?: unknown[];
+  sessionId?: string | null;
 };
 
 export type SavedResult = {
@@ -95,6 +96,30 @@ export type FavoriteQuote = {
 export type SavedTag = {
   name: string;
   resultCount: number;
+};
+
+export type SessionMode = "fixed-tests" | "fixed-time" | "free" | "tag";
+
+export type SavedSession = {
+  id: string;
+  name: string | null;
+  createdAt: string;
+  completedAt: string | null;
+  plannedTests: number | null;
+  plannedSeconds: number | null;
+  mode: SessionMode;
+  tags: string[];
+};
+
+export type SessionSummary = {
+  session: SavedSession;
+  resultCount: number;
+  totalSeconds: number;
+  averageWpm: number;
+  bestWpm: number;
+  averageAccuracy: number;
+  lastResultAt: string | null;
+  wpmHistory: WpmHistoryPoint[];
 };
 
 export type ActivityDay = {
@@ -211,6 +236,9 @@ export class ResultStore {
       replaceResultTags(this.db, id, tags);
       replaceReplayEvents(this.db, id, context.eventLog ?? []);
       xp = recordActivityAndXp(this.db, id, result, createdAt);
+      if (context.sessionId !== undefined && context.sessionId !== null) {
+        this.attachResultToSession(context.sessionId, id);
+      }
       if (isPb) {
         upsertPersonalBest(this.db, pbKey, id, result, createdAt);
       }
@@ -271,6 +299,178 @@ export class ResultStore {
 
   public listStatsResults(filter: ResultFilter = {}): SavedResult[] {
     return selectSavedResults(this.db, filter, "oldest");
+  }
+
+  public createSession(
+    input: {
+      name?: string | null;
+      plannedTests?: number | null;
+      plannedSeconds?: number | null;
+      mode?: SessionMode;
+      tags?: string[];
+    } = {},
+  ): SavedSession {
+    if (this.getActiveSession() !== null) {
+      throw new Error("Session already active");
+    }
+    const id = this.id();
+    const createdAt = this.now().toISOString();
+    const name =
+      input.name === undefined || input.name === null
+        ? null
+        : normalizeName(input.name, "session name");
+    const plannedTests = normalizeOptionalInteger(input.plannedTests ?? null);
+    const plannedSeconds = normalizeOptionalInteger(
+      input.plannedSeconds ?? null,
+    );
+    const mode = input.mode ?? (plannedTests === null ? "free" : "fixed-tests");
+    const tags = normalizeTags(input.tags ?? []);
+    this.db
+      .prepare(
+        `
+          INSERT INTO sessions(
+            id, name, created_at, completed_at, planned_tests,
+            planned_seconds, mode, tags_json
+          ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?)
+        `,
+      )
+      .run(
+        id,
+        name,
+        createdAt,
+        plannedTests,
+        plannedSeconds,
+        mode,
+        JSON.stringify(tags),
+      );
+    return this.getSession(id) as SavedSession;
+  }
+
+  public listSessions(limit = 20): SavedSession[] {
+    return this.db
+      .prepare(
+        `
+          SELECT *
+          FROM sessions
+          ORDER BY created_at DESC, id DESC
+          LIMIT ?
+        `,
+      )
+      .all(Math.min(Math.max(limit, 1), 500))
+      .map((row) => rowToSavedSession(row));
+  }
+
+  public getSession(id: string): SavedSession | null {
+    const row = this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(id);
+    return row === undefined ? null : rowToSavedSession(row);
+  }
+
+  public getActiveSession(): SavedSession | null {
+    const row = this.db
+      .prepare(
+        `
+          SELECT *
+          FROM sessions
+          WHERE completed_at IS NULL
+          ORDER BY created_at DESC, id DESC
+          LIMIT 1
+        `,
+      )
+      .get();
+    return row === undefined ? null : rowToSavedSession(row);
+  }
+
+  public completeSession(id: string): SavedSession | null {
+    const completedAt = this.now().toISOString();
+    const updated = this.db
+      .prepare(
+        `
+          UPDATE sessions
+          SET completed_at = coalesce(completed_at, ?)
+          WHERE id = ?
+        `,
+      )
+      .run(completedAt, id);
+    if (updated.changes === 0) return null;
+    return this.getSession(id);
+  }
+
+  public attachResultToSession(sessionId: string, resultId: string): number {
+    const session = this.getSession(sessionId);
+    if (session === null) throw new Error("Session not found");
+    if (session.completedAt !== null) {
+      throw new Error("Cannot attach result to completed session");
+    }
+    const existing = this.db
+      .prepare(
+        `
+          SELECT position
+          FROM session_results
+          WHERE session_id = ? AND result_id = ?
+        `,
+      )
+      .get(sessionId, resultId) as Record<string, unknown> | undefined;
+    if (existing !== undefined) return assertNumber(existing["position"]);
+
+    const row = this.db
+      .prepare(
+        `
+          SELECT coalesce(max(position), 0) + 1 AS next_position
+          FROM session_results
+          WHERE session_id = ?
+        `,
+      )
+      .get(sessionId) as Record<string, unknown>;
+    const position = assertNumber(row["next_position"]);
+    this.db
+      .prepare(
+        `
+          INSERT INTO session_results(session_id, result_id, position)
+          VALUES (?, ?, ?)
+        `,
+      )
+      .run(sessionId, resultId, position);
+    return position;
+  }
+
+  public getSessionResults(sessionId: string): SavedResult[] {
+    return this.db
+      .prepare(
+        `
+          ${savedResultSelectSql()}
+          FROM session_results
+          JOIN results ON results.id = session_results.result_id
+          WHERE session_results.session_id = ?
+          ORDER BY session_results.position ASC
+        `,
+      )
+      .all(sessionId)
+      .map((row) => rowToSavedResult(row));
+  }
+
+  public getSessionSummary(sessionId: string): SessionSummary | null {
+    const session = this.getSession(sessionId);
+    if (session === null) return null;
+    const results = this.getSessionResults(sessionId);
+    const wpms = results.map((saved) => saved.result.wpm);
+    return {
+      session,
+      resultCount: results.length,
+      totalSeconds: results.reduce(
+        (total, saved) => total + saved.result.durationSeconds,
+        0,
+      ),
+      averageWpm: average(wpms),
+      bestWpm: wpms.length === 0 ? 0 : Math.max(...wpms),
+      averageAccuracy: average(results.map((saved) => saved.result.accuracy)),
+      lastResultAt: results.at(-1)?.createdAt ?? null,
+      wpmHistory: results.map((saved) => ({
+        resultId: saved.id,
+        createdAt: saved.createdAt,
+        wpm: saved.result.wpm,
+        rawWpm: saved.result.rawWpm,
+      })),
+    };
   }
 
   public getResult(id: string): SavedResult | null {
@@ -1168,6 +1368,38 @@ function applyV1Schema(db: DatabaseSync): void {
     INSERT OR IGNORE INTO schema_migrations(version, applied_at)
       VALUES (3, datetime('now'));
   `);
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sessions (
+      id TEXT PRIMARY KEY,
+      name TEXT,
+      created_at TEXT NOT NULL,
+      completed_at TEXT,
+      planned_tests INTEGER,
+      planned_seconds INTEGER,
+      mode TEXT NOT NULL,
+      tags_json TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS sessions_created_at_idx
+      ON sessions(created_at DESC);
+    CREATE INDEX IF NOT EXISTS sessions_completed_at_idx
+      ON sessions(completed_at);
+
+    CREATE TABLE IF NOT EXISTS session_results (
+      session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      result_id TEXT NOT NULL REFERENCES results(id) ON DELETE CASCADE,
+      position INTEGER NOT NULL,
+      PRIMARY KEY(session_id, result_id),
+      UNIQUE(session_id, position)
+    );
+
+    CREATE INDEX IF NOT EXISTS session_results_session_position_idx
+      ON session_results(session_id, position);
+
+    INSERT OR IGNORE INTO schema_migrations(version, applied_at)
+      VALUES (4, datetime('now'));
+  `);
 }
 
 function validateV1Schema(db: DatabaseSync): void {
@@ -1246,6 +1478,21 @@ function validateV1Schema(db: DatabaseSync): void {
     "last_day",
   ]);
   assertTableColumns(db, "result_replays", ["result_id", "event_log_json"]);
+  assertTableColumns(db, "sessions", [
+    "id",
+    "name",
+    "created_at",
+    "completed_at",
+    "planned_tests",
+    "planned_seconds",
+    "mode",
+    "tags_json",
+  ]);
+  assertTableColumns(db, "session_results", [
+    "session_id",
+    "result_id",
+    "position",
+  ]);
 }
 
 function assertTableColumns(
@@ -1260,7 +1507,9 @@ function assertTableColumns(
     | "activity_days"
     | "xp_events"
     | "streak_state"
-    | "result_replays",
+    | "result_replays"
+    | "sessions"
+    | "session_results",
   requiredColumns: string[],
 ): void {
   const rows = db.prepare(`PRAGMA table_info(${table})`).all();
@@ -1557,6 +1806,25 @@ function rowToTagSummary(row: unknown): TagSummary {
   };
 }
 
+function rowToSavedSession(row: unknown): SavedSession {
+  const data = row as Record<string, unknown>;
+  const tags = JSON.parse(assertString(data["tags_json"])) as unknown;
+  return {
+    id: assertString(data["id"]),
+    name: nullableString(data["name"]),
+    createdAt: assertString(data["created_at"]),
+    completedAt: nullableString(data["completed_at"]),
+    plannedTests: nullableNumber(data["planned_tests"]),
+    plannedSeconds: nullableNumber(data["planned_seconds"]),
+    mode: normalizeSessionMode(assertString(data["mode"])),
+    tags: Array.isArray(tags)
+      ? normalizeTags(
+          tags.filter((tag): tag is string => typeof tag === "string"),
+        )
+      : [],
+  };
+}
+
 function rowToXpEvent(row: unknown): XpEvent {
   const data = row as Record<string, unknown>;
   return {
@@ -1680,6 +1948,25 @@ function normalizeName(value: string, label: string): string {
   const normalized = value.trim();
   if (normalized.length === 0) throw new Error(`${label} cannot be empty`);
   return normalized;
+}
+
+function normalizeSessionMode(value: string): SessionMode {
+  if (
+    value === "fixed-tests" ||
+    value === "fixed-time" ||
+    value === "free" ||
+    value === "tag"
+  ) {
+    return value;
+  }
+  return "free";
+}
+
+function normalizeOptionalInteger(value: number | null): number | null {
+  if (value === null) return null;
+  if (!Number.isFinite(value)) return null;
+  const normalized = Math.floor(value);
+  return normalized > 0 ? normalized : null;
 }
 
 function normalizeText(value: string, label: string): string {
