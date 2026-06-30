@@ -52,6 +52,7 @@ import {
   type TuiTagStore,
   type TuiStatsSnapshot,
 } from "../state/app-state.js";
+import { replayEventAt, replayLine } from "../replay.js";
 import { normalizeTagList } from "../tag-list.js";
 import { renderResultChart } from "../screens/result-chart.js";
 import {
@@ -461,6 +462,8 @@ function createHistoryStore(
     }),
     getResult: (id) => store.getResult(id),
     deleteResult: (id) => store.deleteResult(id),
+    getReplayEvents: (id) => store.getReplayEvents(id),
+    getPracticeWords: (id) => store.getPracticeWords(id),
     exportResult: async (id) => {
       const result = store.getResult(id);
       if (result === null) return { ok: false, error: "result not found" };
@@ -857,25 +860,6 @@ function renderReplay(store: ResultStore, resultId: string): string {
     ...events.slice(0, 80).map((event) => replayLine(event, baseAt)),
     "",
   ].join("\n");
-}
-
-function replayLine(event: unknown, baseAt: number): string {
-  if (typeof event !== "object" || event === null) return String(event);
-  const data = event as Record<string, unknown>;
-  const at = typeof data["at"] === "number" ? data["at"] : 0;
-  const type = typeof data["type"] === "string" ? data["type"] : "event";
-  const text = typeof data["text"] === "string" ? ` ${data["text"]}` : "";
-  const correct =
-    typeof data["correct"] === "boolean"
-      ? ` ${data["correct"] ? "ok" : "miss"}`
-      : "";
-  return `${Math.max(at - baseAt, 0).toFixed(0)}ms  ${type}${text}${correct}`;
-}
-
-function replayEventAt(event: unknown): number {
-  if (typeof event !== "object" || event === null) return 0;
-  const at = (event as Record<string, unknown>)["at"];
-  return typeof at === "number" ? at : 0;
 }
 
 function parseArgsOrExit(options: SpikeTuiOptions): ParsedTuiArgs | null {

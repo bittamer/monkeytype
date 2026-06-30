@@ -125,6 +125,7 @@ export function renderResultDetailScreen(
         { key: "#", label: "tags" },
         { key: "d", label: "delete" },
         { key: "e", label: "export" },
+        { key: "v", label: "replay" },
         { key: "m", label: "dashboard" },
         { key: "q", label: "quit" },
       ],

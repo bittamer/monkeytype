@@ -427,6 +427,95 @@ describe("TUI app state", () => {
     expect(state.resultStatus).toBe("No missed words available for practice");
   });
 
+  it("runs direct result export, replay, history and delete actions", async () => {
+    const saved = savedResult("result-a", 70, []);
+    const deleted: string[] = [];
+    const exports: string[] = [];
+    const state = createAppState(
+      {
+        words: ["done"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      {
+        historyStore: {
+          ...historyStore([saved]),
+          deleteResult: (id) => {
+            deleted.push(id);
+            return true;
+          },
+          exportResult: async (id) => {
+            exports.push(id);
+            return { ok: true, path: `/tmp/${id}.json`, bytes: 5 };
+          },
+          getReplayEvents: () => [
+            { type: "testStarted", at: 100 },
+            {
+              type: "inputAccepted",
+              at: 120,
+              text: "d",
+              correct: true,
+            },
+          ],
+        },
+      },
+    );
+    state.screen = "result";
+    state.savedResult = saved;
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "e", now: 0 });
+    expect(exports).toEqual(["result-a"]);
+    expect(state.resultStatus).toContain("/tmp/result-a.json");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "v", now: 1 });
+    expect(state.screen).toBe("replay");
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("20ms  inputAccepted d ok");
+    await dispatchTerminalEvent(state, { type: "move", delta: 1, now: 2 });
+    expect(state.replay.cursor).toBe(1);
+    await dispatchTerminalEvent(state, { type: "cancel", now: 4 });
+    expect(state.screen).toBe("result");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "h", now: 5 });
+    expect(state.screen).toBe("history");
+    await dispatchTerminalEvent(state, { type: "cancel", now: 6 });
+    expect(state.screen).toBe("result");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "d", now: 7 });
+    expect(state.resultStatus).toContain("delete result-a");
+    await dispatchTerminalEvent(state, { type: "insert", text: "y", now: 8 });
+    expect(deleted).toEqual(["result-a"]);
+    expect(state.savedResult).toBeNull();
+    expect(state.screen).toBe("dashboard");
+  });
+
+  it("does not clear saved result when direct result delete fails", async () => {
+    const saved = savedResult("result-a", 70, []);
+    const state = createAppState(
+      {
+        words: ["done"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      {
+        historyStore: {
+          ...historyStore([saved]),
+          deleteResult: () => false,
+        },
+      },
+    );
+    state.screen = "result";
+    state.savedResult = saved;
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "d", now: 0 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "y", now: 1 });
+
+    expect(state.savedResult).toBe(saved);
+    expect(state.resultStatus).toBe("result not found");
+    expect(state.screen).toBe("result");
+  });
+
   it("continues quote tests through the resolver instead of reusing words", async () => {
     const state = createAppState(
       resolvedOptions("quote", 0, 3),
@@ -870,8 +959,10 @@ describe("TUI app state", () => {
     expect(state.history.status).toBe("delete cancelled");
 
     await dispatchTerminalEvent(state, { type: "insert", text: "d", now: 10 });
+    state.savedResult = first;
     await dispatchTerminalEvent(state, { type: "insert", text: "y", now: 11 });
     expect(deleted).toEqual(["result-a"]);
+    expect(state.savedResult).toBeNull();
     expect(state.history.results).toEqual([]);
   });
 

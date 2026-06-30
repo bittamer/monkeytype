@@ -47,7 +47,10 @@ function resultFooter(tagsAvailable: boolean, sessionActive: boolean): string {
     "c continue",
     "enter/tab redo",
     sessionActive ? "s summary" : "s stats",
-    ...(tagsAvailable ? ["# tags"] : []),
+    "h history",
+    ...(tagsAvailable
+      ? ["p practice", "# tags", "d delete", "e export", "v replay"]
+      : []),
     ...(sessionActive ? ["x end session"] : []),
     "m menu",
     "esc/ctrl+c quit",

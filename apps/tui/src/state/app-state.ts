@@ -56,6 +56,7 @@ export type TuiScreen =
   | "stats"
   | "history"
   | "resultDetail"
+  | "replay"
   | "tags"
   | "tagEditor"
   | "sessions"
@@ -76,6 +77,7 @@ export type TuiAppState = {
   lastResult: TypingResult | null;
   stats: TuiStatsSnapshot | null;
   history: TuiHistoryState;
+  replay: TuiReplayState;
   tags: TuiTagState;
   session: TuiSessionState;
   commandPalette: TuiCommandPaletteState;
@@ -143,6 +145,8 @@ export type TuiHistoryStore = {
   getResult: (id: string) => SavedResult | null;
   deleteResult: (id: string) => boolean;
   exportResult: (id: string) => Promise<TuiHistoryExportResult>;
+  getReplayEvents?: (id: string) => unknown[];
+  getPracticeWords?: (id: string) => string[];
   exportResults?: (
     options: ResultSearchOptions,
   ) => Promise<TuiHistoryExportResult>;
@@ -167,6 +171,13 @@ export type TuiTagState = {
   editingResultId: string | null;
   status: string | null;
   pendingDeleteTag: string | null;
+};
+
+export type TuiReplayState = {
+  result: SavedResult | null;
+  events: unknown[];
+  cursor: number;
+  status: string | null;
 };
 
 export type TuiTagStore = {
@@ -233,6 +244,7 @@ export function createAppState(
     lastResult: null,
     stats: options.loadStats?.() ?? null,
     history: createHistoryState(),
+    replay: createReplayState(),
     tags: createTagState(),
     session: createSessionState(options.sessionStore),
     commandPalette: createCommandPaletteState(),
@@ -276,6 +288,9 @@ export async function dispatchTerminalEvent(
   }
   if (state.screen === "resultDetail") {
     return await dispatchResultDetailEvent(state, event);
+  }
+  if (state.screen === "replay") {
+    return dispatchReplayEvent(state, event);
   }
   if (state.screen === "tags") {
     return await dispatchTagsEvent(state, event);
@@ -533,6 +548,10 @@ async function dispatchResultEvent(
   state: TuiAppState,
   event: TerminalInputEvent,
 ): Promise<boolean> {
+  if (state.history.pendingDeleteId !== null) {
+    return dispatchSavedResultDeleteConfirmEvent(state, event);
+  }
+
   switch (event.type) {
     case "restart":
     case "submit":
@@ -854,6 +873,95 @@ function dispatchResultDeleteConfirmEvent(
   return false;
 }
 
+function dispatchReplayEvent(
+  state: TuiAppState,
+  event: TerminalInputEvent,
+): boolean {
+  switch (event.type) {
+    case "cancel":
+    case "submit":
+      goBack(state);
+      return false;
+    case "move":
+      moveReplayCursor(state, event.delta);
+      return false;
+    case "insert":
+      return applyReplayKey(state, event.text);
+    default:
+      return false;
+  }
+}
+
+function dispatchSavedResultDeleteConfirmEvent(
+  state: TuiAppState,
+  event: TerminalInputEvent,
+): boolean {
+  if (event.type === "cancel") {
+    cancelHistoryDelete(state);
+    state.resultStatus = "delete cancelled";
+    return false;
+  }
+  if (event.type !== "insert") return false;
+  const key = event.text.toLowerCase();
+  if (key === "y") {
+    const id = state.history.pendingDeleteId as string;
+    const deleted = deleteHistoryResult(state, id);
+    state.resultStatus = deleted
+      ? `deleted ${shortId(id)}`
+      : "result not found";
+    if (deleted) goHome(state);
+    return false;
+  }
+  if (key === "n") {
+    cancelHistoryDelete(state);
+    state.resultStatus = "delete cancelled";
+    return false;
+  }
+  if (key === "q") return true;
+  return false;
+}
+
+function applyReplayKey(state: TuiAppState, text: string): boolean {
+  switch (text.toLowerCase()) {
+    case "j":
+    case "l":
+      moveReplayCursor(state, 1);
+      return false;
+    case "k":
+    case "h":
+      moveReplayCursor(state, -1);
+      return false;
+    case "0":
+      state.replay = { ...state.replay, cursor: 0 };
+      return false;
+    case "$":
+      state.replay = {
+        ...state.replay,
+        cursor: Math.max(state.replay.events.length - 1, 0),
+      };
+      return false;
+    case "m":
+      goHome(state);
+      return false;
+    case "q":
+      return true;
+    default:
+      return false;
+  }
+}
+
+function moveReplayCursor(state: TuiAppState, delta: number): void {
+  state.replay = {
+    ...state.replay,
+    cursor: moveListCursor(
+      { cursor: state.replay.cursor, offset: 0 },
+      state.replay.events.length,
+      delta,
+      state.replay.events.length,
+    ).cursor,
+  };
+}
+
 function dispatchHistoryFilterInputEvent(
   state: TuiAppState,
   event: TerminalInputEvent,
@@ -1124,6 +1232,50 @@ export function openSavedResultTagEditor(state: TuiAppState): void {
   openResultTagEditor(state, state.savedResult);
 }
 
+function armSavedResultDelete(state: TuiAppState): void {
+  if (state.savedResult === null) {
+    state.resultStatus = "no saved result to delete";
+    return;
+  }
+  state.history = {
+    ...state.history,
+    pendingDeleteId: state.savedResult.id,
+  };
+  state.resultStatus = `delete ${shortId(state.savedResult.id)}? y/n`;
+}
+
+async function exportSavedResult(state: TuiAppState): Promise<void> {
+  if (state.savedResult === null) {
+    state.resultStatus = "no saved result to export";
+    return;
+  }
+  const exported = await exportHistoryResult(state, state.savedResult.id);
+  state.resultStatus = exported;
+}
+
+function openSavedResultReplay(state: TuiAppState): void {
+  if (state.savedResult === null) {
+    state.resultStatus = "no saved result to replay";
+    return;
+  }
+  openReplayForResult(state, state.savedResult);
+}
+
+function openReplayForResult(state: TuiAppState, saved: SavedResult): void {
+  if (state.historyStore?.getReplayEvents === undefined) {
+    state.resultStatus = "replay unavailable";
+    return;
+  }
+  const events = state.historyStore.getReplayEvents(saved.id);
+  state.replay = {
+    result: saved,
+    events,
+    cursor: 0,
+    status: null,
+  };
+  goToScreen(state, "replay", { push: true });
+}
+
 function armHistoryDelete(state: TuiAppState): void {
   const selected = selectedHistoryResult(state);
   if (selected === null) {
@@ -1264,21 +1416,25 @@ function deleteSelectedTag(state: TuiAppState): void {
   };
 }
 
-function deleteHistoryResult(state: TuiAppState, id: string): void {
+function deleteHistoryResult(state: TuiAppState, id: string): boolean {
   if (state.historyStore === undefined) {
     state.history = { ...state.history, status: "local history unavailable" };
-    return;
+    return false;
   }
   const deleted = state.historyStore.deleteResult(id);
   refreshAppStats(state);
   refreshHistory(state);
   refreshSessions(state);
+  if (state.savedResult?.id === id && deleted) {
+    state.savedResult = null;
+  }
   state.history = {
     ...state.history,
     detail: null,
     pendingDeleteId: null,
     status: deleted ? `deleted ${shortId(id)}` : "result not found",
   };
+  return deleted;
 }
 
 async function startSession(
@@ -1367,10 +1523,10 @@ async function exportSelectedHistoryResult(state: TuiAppState): Promise<void> {
 async function exportHistoryResult(
   state: TuiAppState,
   id: string,
-): Promise<void> {
+): Promise<string> {
   if (state.historyStore === undefined) {
     state.history = { ...state.history, status: "local history unavailable" };
-    return;
+    return "local history unavailable";
   }
   const exported = await state.historyStore.exportResult(id);
   if (!exported.ok) {
@@ -1378,12 +1534,14 @@ async function exportHistoryResult(
       ...state.history,
       status: exported.error,
     };
-    return;
+    return exported.error;
   }
+  const status = `exported ${exported.path} ${exported.bytes} bytes`;
   state.history = {
     ...state.history,
-    status: `exported ${exported.path} ${exported.bytes} bytes`,
+    status,
   };
+  return status;
 }
 
 function applyHistoryFilterText(state: TuiAppState): void {
@@ -1602,6 +1760,9 @@ async function applyResultDetailKey(
     case "e":
       await exportHistoryResult(state, detail.id);
       return false;
+    case "v":
+      openReplayForResult(state, detail);
+      return false;
     case "m":
       goHome(state);
       return false;
@@ -1628,6 +1789,21 @@ async function applyResultKey(
         return false;
       }
       openStats(state, "result");
+      return false;
+    case "p":
+      await practiceMissedWords(state, now);
+      return false;
+    case "h":
+      openHistory(state);
+      return false;
+    case "d":
+      armSavedResultDelete(state);
+      return false;
+    case "e":
+      await exportSavedResult(state);
+      return false;
+    case "v":
+      openSavedResultReplay(state);
       return false;
     case "#":
     case "t":
@@ -2218,6 +2394,14 @@ async function practiceMissedWords(
     state.resultStatus = "no saved result for practice";
     return;
   }
+  if (
+    state.historyStore?.getPracticeWords !== undefined &&
+    state.historyStore.getPracticeWords(result.id).length === 0
+  ) {
+    state.resultStatus = "No missed words available for practice";
+    return;
+  }
+  const previousConfig = cloneTuiConfig(state.config);
   state.config.mode = "custom";
   state.config.practiceMissed = true;
   state.config.practiceResultId = result.id;
@@ -2226,8 +2410,7 @@ async function practiceMissedWords(
     state.screen = "test";
     state.previousScreen = "test";
   } catch (error) {
-    state.config.practiceMissed = false;
-    state.config.practiceResultId = null;
+    state.config = previousConfig;
     state.resultStatus =
       error instanceof Error
         ? error.message
@@ -2469,6 +2652,15 @@ function createHistoryState(): TuiHistoryState {
     status: null,
     pendingDeleteId: null,
     filterErrors: [],
+  };
+}
+
+function createReplayState(): TuiReplayState {
+  return {
+    result: null,
+    events: [],
+    cursor: 0,
+    status: null,
   };
 }
 

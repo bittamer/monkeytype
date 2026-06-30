@@ -7,6 +7,7 @@ import {
   renderResultDetailScreen,
 } from "../screens/history.js";
 import { renderResultScreen } from "../screens/result.js";
+import { renderReplayScreen } from "../screens/replay.js";
 import { renderSessionsScreen } from "../screens/sessions.js";
 import { renderSettingsScreen } from "../screens/settings.js";
 import { renderTagEditorScreen, renderTagsScreen } from "../screens/tags.js";
@@ -52,6 +53,8 @@ export function renderApp(state: TuiAppState, options: RenderOptions): string {
       return renderHistoryScreen(state.history, options);
     case "resultDetail":
       return renderResultDetailScreen(state.history, options);
+    case "replay":
+      return renderReplayScreen(state.replay, options);
     case "tags":
       return renderTagsScreen(state.tags, state.config, options);
     case "tagEditor":
