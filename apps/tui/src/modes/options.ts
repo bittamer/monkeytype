@@ -96,6 +96,7 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
     saveConfig: false,
     overrides: {},
   };
+  let explicitHistory = false;
 
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
@@ -114,9 +115,11 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
         break;
       case "--history":
         parsed.history = true;
+        explicitHistory = true;
         break;
       case "--history-limit":
         parsed.history = true;
+        explicitHistory = true;
         parsed.historyLimit = readInteger(arg, next, 1, 500);
         index++;
         break;
@@ -328,6 +331,31 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
   if (parsed.noConfig && parsed.saveConfig) {
     throw new CliArgumentError("--no-config cannot be used with --save-config");
   }
+  if (parsed.noConfig && parsed.importConfigPath !== undefined) {
+    throw new CliArgumentError(
+      "--no-config cannot be used with --import-config",
+    );
+  }
+  const configActions = [
+    parsed.exportConfigPath !== undefined,
+    parsed.importConfigPath !== undefined,
+    parsed.showConfig,
+    parsed.saveConfig,
+  ].filter(Boolean).length;
+  if (configActions > 1) {
+    throw new CliArgumentError("Only one config action can be used");
+  }
+  const storedResultActions = [
+    explicitHistory || (parsed.history && !parsed.exportHistory),
+    parsed.resultId !== undefined,
+    parsed.activity,
+    parsed.xp,
+    parsed.weakSpots,
+    parsed.replayResultId !== undefined,
+  ].filter(Boolean).length;
+  if (storedResultActions > 1) {
+    throw new CliArgumentError("Only one result view action can be used");
+  }
   const exportActions = [
     parsed.exportHistory,
     parsed.exportResultId !== undefined,
@@ -336,7 +364,7 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
   if (exportActions > 1) {
     throw new CliArgumentError("Only one data export action can be used");
   }
-  if (exportActions > 0 && hasNonExportAction(parsed)) {
+  if (exportActions > 0 && hasNonExportAction(parsed, explicitHistory)) {
     throw new CliArgumentError(
       "Data export actions cannot be combined with other actions",
     );
@@ -353,8 +381,12 @@ export function parseTuiArgs(argv: string[]): ParsedTuiArgs {
   return parsed;
 }
 
-function hasNonExportAction(parsed: ParsedTuiArgs): boolean {
+function hasNonExportAction(
+  parsed: ParsedTuiArgs,
+  explicitHistory: boolean,
+): boolean {
   return (
+    explicitHistory ||
     parsed.resultId !== undefined ||
     parsed.activity ||
     parsed.xp ||
@@ -770,8 +802,69 @@ function readInteger(
 }
 
 function readRequiredValue(option: string, value: string | undefined): string {
-  if (value === undefined) {
+  if (value === undefined || isOptionToken(value)) {
     throw new CliArgumentError(`${option} requires a value`);
   }
   return value;
 }
+
+function isOptionToken(value: string): boolean {
+  return knownOptionTokens.has(value);
+}
+
+const knownOptionTokens = new Set([
+  "--help",
+  "-h",
+  "--version",
+  "-v",
+  "--self-test",
+  "--history",
+  "--history-limit",
+  "--result",
+  "--tag",
+  "--result-tag",
+  "--pb-only",
+  "--min-wpm",
+  "--activity",
+  "--xp",
+  "--weak-spots",
+  "--replay",
+  "--export-history",
+  "--export-result",
+  "--export-stats",
+  "--export-format",
+  "--export-output",
+  "--list-custom-texts",
+  "--delete-custom-text",
+  "--config",
+  "--no-config",
+  "--save-config",
+  "--export-config",
+  "--import-config",
+  "--show-config",
+  "--mode",
+  "--custom-text",
+  "--custom-text-file",
+  "--custom-text-name",
+  "--save-custom-text",
+  "--practice-missed",
+  "--language",
+  "--theme",
+  "--color-mode",
+  "--compact",
+  "--no-compact",
+  "--max-word-rows",
+  "--words",
+  "--time",
+  "--quote-length",
+  "--quote-id",
+  "--favorite-quote",
+  "--unfavorite-quote",
+  "--favorite-quotes",
+  "--punctuation",
+  "--no-punctuation",
+  "--funbox",
+  "--no-funbox",
+  "--numbers",
+  "--no-numbers",
+]);

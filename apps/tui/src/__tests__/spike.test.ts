@@ -7,6 +7,7 @@ import { loadQuotes } from "@monkeytype/terminal-assets";
 import { TypingEngine, type TypingResult } from "@monkeytype/typing-core";
 import { describe, expect, it } from "vitest";
 import { defaultTuiConfig, loadTuiConfig } from "../config.js";
+import { CliArgumentError } from "../modes/options.js";
 import { resolveColorMode, stripAnsi } from "../spike/ansi.js";
 import {
   parseTuiArgs,
@@ -291,6 +292,19 @@ describe("TUI asset options", () => {
     expect(parseTuiArgs(["--version"])).toMatchObject({ version: true });
   });
 
+  it("rejects option tokens as string option values", () => {
+    for (const argv of [
+      ["--config", "--show-config"],
+      ["--export-config", "--show-config"],
+      ["--custom-text", "--self-test"],
+    ]) {
+      expect(() => parseTuiArgs(argv)).toThrow(CliArgumentError);
+    }
+    expect(parseTuiArgs(["--custom-text", "-dash words"])).toMatchObject({
+      overrides: { customText: "-dash words" },
+    });
+  });
+
   it("parses local history and result flags", () => {
     expect(parseTuiArgs(["--history", "--history-limit", "5"])).toMatchObject({
       history: true,
@@ -383,6 +397,13 @@ describe("TUI asset options", () => {
     expect(() =>
       parseTuiArgs(["--export-history", "--list-custom-texts"]),
     ).toThrow("Data export actions cannot be combined with other actions");
+    expect(() => parseTuiArgs(["--export-history", "--history"])).toThrow(
+      "Data export actions cannot be combined with other actions",
+    );
+    expect(parseTuiArgs(["--export-history", "--tag", "daily"])).toMatchObject({
+      exportHistory: true,
+      historyTags: ["daily"],
+    });
     expect(() => parseTuiArgs(["--export-format", "xml"])).toThrow(
       "Invalid export format: xml",
     );
@@ -391,20 +412,47 @@ describe("TUI asset options", () => {
     );
   });
 
-  it("parses config import and export flags", () => {
-    expect(
-      parseTuiArgs([
-        "--export-config",
-        "out.json",
-        "--import-config",
-        "in.json",
-        "--show-config",
-      ]),
-    ).toMatchObject({
-      exportConfigPath: "out.json",
-      importConfigPath: "in.json",
-      showConfig: true,
+  it("rejects mutually exclusive result view actions", () => {
+    for (const argv of [
+      ["--activity", "--xp"],
+      ["--result", "id", "--history"],
+      ["--activity", "--history"],
+      ["--replay", "id", "--weak-spots"],
+    ]) {
+      expect(() => parseTuiArgs(argv)).toThrow(
+        "Only one result view action can be used",
+      );
+    }
+    expect(parseTuiArgs(["--history", "--tag", "daily"])).toMatchObject({
+      history: true,
+      historyTags: ["daily"],
     });
+    expect(parseTuiArgs(["--history", "--pb-only"])).toMatchObject({
+      history: true,
+      pbOnly: true,
+    });
+    expect(parseTuiArgs(["--history", "--min-wpm", "80"])).toMatchObject({
+      history: true,
+      minWpm: 80,
+    });
+  });
+
+  it("rejects mutually exclusive config actions", () => {
+    expect(parseTuiArgs(["--export-config", "out.json"])).toMatchObject({
+      exportConfigPath: "out.json",
+    });
+    for (const argv of [
+      ["--export-config", "out.json", "--import-config", "in.json"],
+      ["--export-config", "out.json", "--show-config"],
+      ["--save-config", "--show-config"],
+    ]) {
+      expect(() => parseTuiArgs(argv)).toThrow(
+        "Only one config action can be used",
+      );
+    }
+    expect(() =>
+      parseTuiArgs(["--no-config", "--import-config", "in.json"]),
+    ).toThrow("--no-config cannot be used with --import-config");
   });
 
   it("resolves language words into core engine options", async () => {
@@ -1557,12 +1605,10 @@ describe("TUI asset options", () => {
     const exportPath = path.join(dir, "export.json");
     const configPath = path.join(dir, "config.json");
     const savePath = path.join(dir, "save.json");
-    const saveShowPath = path.join(dir, "save-show.json");
     const exportOut = createBufferedStream();
     const importOut = createBufferedStream();
     const showOut = createBufferedStream();
     const saveOut = createBufferedStream();
-    const saveShowOut = createBufferedStream();
 
     await runSpikeTui({
       argv: [
