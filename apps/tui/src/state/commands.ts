@@ -128,7 +128,7 @@ export const COMMAND_DEFINITIONS: readonly CommandDefinition[] = [
     title: "Open settings",
     group: "navigation",
     keywords: ["config", "preferences"],
-    keyHint: "ctrl+s",
+    keyHint: "f2",
   },
   {
     id: "openHelp",

@@ -1790,9 +1790,11 @@ describe("TUI time rendering", () => {
     expect(settings).toContain("[1 test]");
 
     await dispatchTerminalEvent(state, { type: "openHelp", now: 1_000 });
-    expect(
-      stripAnsi(renderApp(state, { columns: 80, color: false })),
-    ).toContain("terminal notes");
+    const help = stripAnsi(renderApp(state, { columns: 80, color: false }));
+    expect(help).toContain("terminal notes");
+    expect(help).toContain("o or c          export filtered history");
+    expect(help).toContain("n/f/x           new/free/end session");
+    expect(help).toContain("a               stats chart mode");
 
     await dispatchTerminalEvent(state, {
       type: "openCommandPalette",

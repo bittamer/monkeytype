@@ -49,8 +49,10 @@ pnpm format-check
 - Words, timed, quote, custom text, and zen typing modes
 - Punctuation, numbers, difficulty, lazy mode, and funbox options
 - Terminal themes loaded from local asset data
-- Local history, personal bests, tags, XP, streaks, activity, weak spots, and replays
-- Config import/export and local-only result storage
+- Interactive dashboard, stats, history, tags, sessions, library, settings, and command palette
+- Local history, personal bests, tags, XP, streaks, activity, weak spots, charts, and replays
+- Custom text library and favorite quote pool
+- Config import/export, result/history/stats export, and local-only result storage
 - Packaged asset fallback for installed npm usage
 
 Non-goals:
@@ -104,8 +106,9 @@ MONKEYTYPE_TUI_ASSETS_DIR=/path/to/assets
 
 Start with [CONTRIBUTING.md](./docs/CONTRIBUTING.md).
 
-Asset docs:
+Docs:
 
+- [TUI_USER_GUIDE.md](./docs/TUI_USER_GUIDE.md)
 - [LANGUAGES.md](./docs/LANGUAGES.md)
 - [QUOTES.md](./docs/QUOTES.md)
 - [THEMES.md](./docs/THEMES.md)

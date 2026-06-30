@@ -687,6 +687,26 @@ describe("TUI asset options", () => {
     );
   });
 
+  it("prints expanded help for local data and library actions", async () => {
+    const helpOut = createBufferedStream();
+
+    await runSpikeTui({
+      argv: ["--help"],
+      stdin: { isTTY: false } as NodeJS.ReadStream,
+      stdout: helpOut,
+      stderr: createBufferedStream(),
+      now: () => 0,
+    });
+
+    expect(helpOut.output()).toContain("--export-history --export-format");
+    expect(helpOut.output()).toContain("--save-custom-text warmup");
+    expect(helpOut.output()).toContain("--practice-missed [RESULT_ID]");
+    expect(helpOut.output()).toContain("--history --pb-only --min-wpm 80");
+    expect(helpOut.output()).toContain("--result-tag tags newly saved");
+    expect(helpOut.output()).toContain("CSV export is only supported");
+    expect(helpOut.output()).not.toContain("--no-config --save-config");
+  });
+
   it("prints version and forced self-test color", async () => {
     const versionOut = createBufferedStream();
     const colorOut = createBufferedStream();

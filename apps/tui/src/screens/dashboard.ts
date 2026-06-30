@@ -174,7 +174,7 @@ function footerActions(
     { key: "q", label: "quit" },
     { key: "g", label: "settings" },
     { key: "?", label: "help" },
-    { key: "ctrl+k", label: "commands" },
+    { key: "ctrl+k", label: "palette" },
   ];
 }
 

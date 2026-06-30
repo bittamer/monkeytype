@@ -32,7 +32,7 @@ export function renderHistoryScreen(
         "filter",
         [
           history.filterText.length === 0 ? " " : history.filterText,
-          "examples: mode:words tag:daily min:70 acc:95 from:2026-06-01",
+          'examples: mode:words lang:english #daily min:70 max:110 acc:95 pb:true sort:wpmDesc tag:"space tag"',
         ],
         options,
       ),

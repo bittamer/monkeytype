@@ -86,7 +86,9 @@ describe("command palette", () => {
     );
 
     expect(empty).toContain("j/k move");
+    expect(empty).not.toContain("1-9 run");
     expect(filtered).toContain("up/down move");
+    expect(filtered).toContain("bs edit");
     expect(filtered).not.toContain("j/k move");
   });
 });

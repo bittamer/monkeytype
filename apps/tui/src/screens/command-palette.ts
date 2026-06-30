@@ -49,12 +49,18 @@ export function renderCommandPaletteScreen(
 }
 
 function footerActions(query: string): { key: string; label: string }[] {
+  if (query.length === 0) {
+    return [
+      { key: "type", label: "filter" },
+      { key: "j/k", label: "move" },
+      { key: "enter", label: "run" },
+      { key: "esc", label: "close" },
+    ];
+  }
   return [
     { key: "type", label: "filter" },
-    {
-      key: query.length === 0 ? "j/k" : "up/down",
-      label: "move",
-    },
+    { key: "up/down", label: "move" },
+    { key: "bs", label: "edit" },
     { key: "enter", label: "run" },
     { key: "esc", label: "close" },
   ];

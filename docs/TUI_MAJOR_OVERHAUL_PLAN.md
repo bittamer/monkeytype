@@ -1717,12 +1717,16 @@ Mitigation:
 
 ## Open Design Decisions
 
+Resolved by implementation:
+
 1. Should the default first screen be `dashboard` or keep `menu` with dashboard content?
 2. Should sessions be part of the first overhaul release or a second release?
 3. Should tag prompt after test be opt-in or enabled by default?
 4. Should deleting a result also remove its XP event and decrement activity day totals, or should deletion be logical only?
 5. Should export write files directly from interactive mode or only print/copy paths from CLI commands?
 6. Should replay be animated in the first version or start as static event inspection?
+
+Implementation choices: dashboard is the first screen; sessions are included; tag prompt is configurable and off by default; result deletion rebuilds local derived state; exports work from both interactive and CLI paths; replay starts as static event inspection.
 
 ## Initial Implementation Recommendation
 
@@ -1735,3 +1739,40 @@ Reason:
 - Data/query changes are easier to test thoroughly before interactive behavior depends on them.
 
 After Milestone 2, implement dashboard/navigation, then history/detail, then tags, then stats. Sessions should come after stats because session summaries reuse aggregate stats and charts.
+
+## Implementation Record
+
+This plan has been implemented through the terminal compatibility and documentation pass on branch `feature/tui-overhaul-plan`.
+
+Verified checkpoints:
+
+- `74acf3861` Expand local result query APIs.
+- `709d26ade` Add reusable TUI widgets.
+- `85c60cff9` Add TUI dashboard navigation shell.
+- `69c7d73e9` Add interactive TUI history browser.
+- `5223e18c6` Add first-class TUI tag management.
+- `8b7cebd38` Add rich TUI stats dashboard.
+- `39ea923d3` Add persistent TUI session mode.
+- `2adf35378` Overhaul TUI command palette.
+- `317e4ab33` Add TUI result actions and replay view.
+- `75794b31a` Add interactive TUI settings screen.
+- `a889b17fd` Add TUI custom text and quote library.
+- `1e2480e9f` Add TUI data export actions.
+- `3ae36044e` Improve TUI terminal compatibility.
+
+Current user-facing docs:
+
+- `README.md`: repository-level overview.
+- `apps/tui/README.md`: package and release usage.
+- `docs/TUI_USER_GUIDE.md`: interactive user guide.
+
+Current verification gates:
+
+```sh
+pnpm check-tui
+pnpm smoke-tui
+pnpm smoke-tui-package
+pnpm format-check
+```
+
+Remaining post-implementation work belongs in normal issues or follow-up plans, not this original implementation plan.

@@ -17,11 +17,14 @@ monkeytype-tui --funbox capitals,rot13
 monkeytype-tui --theme serika_dark --color-mode truecolor
 monkeytype-tui --history
 monkeytype-tui --history --tag daily,practice --pb-only --min-wpm 80
+monkeytype-tui --export-history --export-format csv --export-output history.csv
 monkeytype-tui --activity
 monkeytype-tui --xp
 monkeytype-tui --weak-spots
 monkeytype-tui --replay RESULT_ID
 monkeytype-tui --result RESULT_ID
+monkeytype-tui --export-result RESULT_ID --export-output result.json
+monkeytype-tui --export-stats --export-output stats.json
 monkeytype-tui --result-tag daily,practice
 monkeytype-tui --config config.json
 monkeytype-tui --no-config
@@ -34,6 +37,8 @@ monkeytype-tui --save-custom-text warmup --custom-text "one two"
 monkeytype-tui --list-custom-texts
 monkeytype-tui --favorite-quotes
 monkeytype-tui --favorite-quote 12
+monkeytype-tui --unfavorite-quote 12
+monkeytype-tui --practice-missed RESULT_ID
 monkeytype-tui --self-test
 ```
 
@@ -55,23 +60,37 @@ Run from this repo:
 ```sh
 pnpm build-tui
 node apps/tui/dist/cli.js --help
+pnpm --filter @monkeytype/tui dev --help
+pnpm --filter @monkeytype/tui dev --no-config --self-test
 ```
+
+The interactive app needs a TTY. Use `--self-test`, `--history`, export commands,
+or other noninteractive actions in scripts/CI.
 
 ## Interactive UI
 
 The app opens to the main menu.
 
+Full usage guide:
+<https://github.com/monkeytypegame/monkeytype/blob/master/docs/TUI_USER_GUIDE.md>.
+
 Common keys:
 
 - `enter` or `t`: start test
 - `s`: stats
-- `g`: settings
-- `h` or `F1`: help
-- `k` or `Ctrl-K`: command palette
-- `m`: main menu
+- `g` or `F2`: settings
+- `h`: history
+- `#`: tags
+- `l`: library
+- `p`: sessions
+- `F1`: help; dashboard also accepts `?`
+- `Ctrl-K`: command palette
+- `m`: main menu from result/detail screens
 - `c`: continue from result
 - `enter` or `tab`: redo from result
-- `esc` or `Ctrl-C`: quit/back
+- `q`: quit from non-text screens
+- `esc`: back/cancel; quits typing/dashboard/result
+- `Ctrl-C`: quit immediately
 
 Settings keys:
 
@@ -87,6 +106,14 @@ Supported modes:
 - quote
 - custom text
 - zen
+
+Data screens:
+
+- Stats dashboard with trends, distributions, weak words, activity, and comparisons
+- History filters, result detail, delete, export, and replay
+- Tag management and default tags
+- Sessions for focused practice groups
+- Custom text and favorite quote library
 
 ## Scope
 
