@@ -5,6 +5,7 @@ export * from "./modes/options.js";
 export * from "./screens/result-chart.js";
 export * from "./screens/result.js";
 export * from "./screens/test.js";
+export * from "./screens/widgets.js";
 export * from "./spike/ansi.js";
 export * from "./spike/input.js";
 export * from "./spike/render.js";
