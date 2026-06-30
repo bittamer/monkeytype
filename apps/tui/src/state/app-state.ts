@@ -20,8 +20,16 @@ import {
   type TuiMode,
 } from "../config.js";
 import type { TerminalInputEvent } from "../spike/input.js";
+import {
+  moveListCursor,
+  popNavigationEntry,
+  pushNavigationEntry,
+  type ListNavigationState,
+  type NavigationEntry,
+} from "./navigation.js";
 
 export type TuiScreen =
+  | "dashboard"
   | "menu"
   | "test"
   | "result"
@@ -36,6 +44,10 @@ export type TuiAppState = {
   config: TuiConfig;
   screen: TuiScreen;
   previousScreen: TuiScreen;
+  navigationStack: NavigationEntry<TuiScreen>[];
+  lists: {
+    dashboardRecent: ListNavigationState;
+  };
   lastResult: TypingResult | null;
   stats: TuiStatsSnapshot | null;
   contentSeed: number;
@@ -76,8 +88,12 @@ export function createAppState(
     engine: new TypingEngine(engineOptions),
     engineOptions,
     config: cloneTuiConfig(config),
-    screen: "menu",
-    previousScreen: "menu",
+    screen: "dashboard",
+    previousScreen: "dashboard",
+    navigationStack: [],
+    lists: {
+      dashboardRecent: { cursor: 0, offset: 0 },
+    },
     lastResult: null,
     stats: options.loadStats?.() ?? null,
     contentSeed: 0,
@@ -91,8 +107,8 @@ export async function dispatchTerminalEvent(
   state: TuiAppState,
   event: TerminalInputEvent,
 ): Promise<boolean> {
-  if (state.screen === "menu") {
-    return await dispatchMenuEvent(state, event);
+  if (isHomeScreen(state.screen)) {
+    return await dispatchDashboardEvent(state, event);
   }
   if (state.screen === "result") {
     return await dispatchResultEvent(state, event);
@@ -120,6 +136,8 @@ export async function dispatchTerminalEvent(
       } else {
         state.engine.deleteBackward(event.now);
       }
+      break;
+    case "move":
       break;
     case "restart":
       restartAppState(state, event.now);
@@ -161,11 +179,25 @@ export function restartAppState(state: TuiAppState, now: number): void {
   state.engine.restart(state.engineOptions, now);
   state.screen = "test";
   state.previousScreen = "test";
+  state.navigationStack = [];
 }
 
 export function refreshAppStats(state: TuiAppState): void {
   if (state.loadStats === undefined) return;
   state.stats = state.loadStats();
+}
+
+export function moveDashboardRecentCursor(
+  state: TuiAppState,
+  delta: number,
+  viewportSize = 4,
+): void {
+  state.lists.dashboardRecent = moveListCursor(
+    state.lists.dashboardRecent,
+    state.stats?.recentResults.length ?? 0,
+    delta,
+    viewportSize,
+  );
 }
 
 export async function continueAppState(
@@ -186,9 +218,10 @@ export async function continueAppState(
   state.engine.restart(state.engineOptions, now);
   state.screen = "test";
   state.previousScreen = "test";
+  state.navigationStack = [];
 }
 
-async function dispatchMenuEvent(
+async function dispatchDashboardEvent(
   state: TuiAppState,
   event: TerminalInputEvent,
 ): Promise<boolean> {
@@ -197,7 +230,10 @@ async function dispatchMenuEvent(
       await startTest(state, event.now);
       return false;
     case "insert":
-      return await applyMenuKey(state, event.text, event.now);
+      return await applyDashboardKey(state, event.text, event.now);
+    case "move":
+      moveDashboardRecentCursor(state, event.delta);
+      return false;
     case "openHelp":
       openOverlay(state, "help");
       return false;
@@ -248,8 +284,7 @@ async function dispatchStatsEvent(
   switch (event.type) {
     case "submit":
     case "quit":
-      state.screen = "menu";
-      state.previousScreen = "menu";
+      goBack(state);
       return false;
     case "insert":
       if (event.text.toLowerCase() === "q") return true;
@@ -340,24 +375,52 @@ function syncScreen(state: TuiAppState): void {
   }
 }
 
+function goToScreen(
+  state: TuiAppState,
+  screen: TuiScreen,
+  options: { push?: boolean } = {},
+): void {
+  const current = normalizeHomeScreen(state.screen);
+  const target = normalizeHomeScreen(screen);
+  if (options.push === true && current !== target) {
+    state.navigationStack = pushNavigationEntry(state.navigationStack, current);
+  }
+  state.previousScreen = current;
+  state.screen = target;
+}
+
+function goHome(state: TuiAppState): void {
+  state.navigationStack = [];
+  state.previousScreen = "dashboard";
+  state.screen = "dashboard";
+}
+
+function goBack(state: TuiAppState): void {
+  const next = popNavigationEntry(state.navigationStack, "dashboard");
+  state.navigationStack = next.stack;
+  state.previousScreen = next.stack.at(-1)?.screen ?? "dashboard";
+  state.screen = normalizeHomeScreen(next.screen);
+}
+
 function openOverlay(state: TuiAppState, screen: TuiScreen): void {
-  state.previousScreen =
-    state.screen === screen || isOverlay(state.screen)
-      ? state.previousScreen
-      : state.screen;
-  state.screen = screen;
+  goToScreen(state, screen, { push: true });
 }
 
 function closeOverlay(state: TuiAppState): void {
-  state.screen = isOverlay(state.previousScreen)
-    ? "menu"
-    : state.previousScreen;
+  goBack(state);
 }
 
 function openStats(state: TuiAppState, previousScreen: TuiScreen): void {
   refreshAppStats(state);
+  const backTarget = normalizeHomeScreen(previousScreen);
+  if (state.navigationStack.at(-1)?.screen !== backTarget) {
+    state.navigationStack = pushNavigationEntry(
+      state.navigationStack,
+      backTarget,
+    );
+  }
   state.screen = "stats";
-  state.previousScreen = previousScreen;
+  state.previousScreen = backTarget;
 }
 
 async function startTest(state: TuiAppState, now: number): Promise<void> {
@@ -369,7 +432,7 @@ async function startTest(state: TuiAppState, now: number): Promise<void> {
   state.previousScreen = "test";
 }
 
-async function applyMenuKey(
+async function applyDashboardKey(
   state: TuiAppState,
   text: string,
   now: number,
@@ -381,7 +444,7 @@ async function applyMenuKey(
       return false;
     case "2":
     case "s":
-      openStats(state, "menu");
+      openStats(state, "dashboard");
       return false;
     case "3":
     case "g":
@@ -392,8 +455,13 @@ async function applyMenuKey(
       openOverlay(state, "help");
       return false;
     case "5":
-    case "k":
       openOverlay(state, "commandPalette");
+      return false;
+    case "j":
+      moveDashboardRecentCursor(state, 1);
+      return false;
+    case "k":
+      moveDashboardRecentCursor(state, -1);
       return false;
     case "q":
       return true;
@@ -415,8 +483,7 @@ async function applyResultKey(
       openStats(state, "result");
       return false;
     case "m":
-      state.screen = "menu";
-      state.previousScreen = "menu";
+      goHome(state);
       return false;
     case "q":
       return true;
@@ -441,8 +508,7 @@ async function applyStatsKey(
       await continueAppState(state, now);
       return false;
     case "m":
-      state.screen = "menu";
-      state.previousScreen = "menu";
+      goHome(state);
       return false;
     case "q":
       return true;
@@ -551,11 +617,10 @@ async function applyPaletteCommand(
       openOverlay(state, "help");
       break;
     case "8":
-      state.screen = "menu";
-      state.previousScreen = "menu";
+      goHome(state);
       break;
     case "9":
-      openStats(state, "menu");
+      openStats(state, "dashboard");
       break;
     default:
       break;
@@ -706,8 +771,10 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
-function isOverlay(screen: TuiScreen): boolean {
-  return (
-    screen === "settings" || screen === "help" || screen === "commandPalette"
-  );
+function isHomeScreen(screen: TuiScreen): boolean {
+  return screen === "dashboard" || screen === "menu";
+}
+
+function normalizeHomeScreen(screen: TuiScreen): TuiScreen {
+  return screen === "menu" ? "dashboard" : screen;
 }

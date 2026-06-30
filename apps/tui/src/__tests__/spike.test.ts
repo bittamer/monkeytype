@@ -87,6 +87,16 @@ describe("Phase 0 terminal helpers", () => {
       granularity: "char",
       now: 11,
     });
+    expect(normalizeKeypress(undefined, { name: "down" }, 11)).toEqual({
+      type: "move",
+      delta: 1,
+      now: 11,
+    });
+    expect(normalizeKeypress(undefined, { name: "up" }, 11)).toEqual({
+      type: "move",
+      delta: -1,
+      now: 11,
+    });
     expect(normalizeKeypress(undefined, { ctrl: true, name: "r" }, 12)).toEqual(
       { type: "restart", now: 12 },
     );
@@ -640,7 +650,7 @@ describe("TUI asset options", () => {
 
     expect(stdin.rawModes()).toEqual([true, false]);
     expect(stdin.wasPaused()).toBe(true);
-    expect(stdout.output()).toContain("Main Menu");
+    expect(stdout.output()).toContain("Dashboard");
     expect(stderr.output()).toBe("");
   });
 

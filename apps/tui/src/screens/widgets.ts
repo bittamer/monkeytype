@@ -27,7 +27,7 @@ export type TableColumn<T> = {
   header: string;
   width?: number;
   align?: "left" | "right";
-  render: (row: T) => string | number;
+  render: (row: T, index: number) => string | number;
 };
 
 export type FooterAction = {
@@ -125,11 +125,11 @@ export function renderTable<T>(
       alignCell(column.header, widths[index] as number, column.align),
     )
     .join("  ");
-  const body = rows.map((row) =>
+  const body = rows.map((row, rowIndex) =>
     visibleColumns
       .map((column, index) =>
         alignCell(
-          String(column.render(row)),
+          String(column.render(row, rowIndex)),
           widths[index] as number,
           column.align,
         ),
@@ -239,7 +239,7 @@ function tableWidths<T>(
   const natural = columns.map((column) =>
     Math.max(
       cellWidth(column.header),
-      ...rows.map((row) => cellWidth(String(column.render(row)))),
+      ...rows.map((row, index) => cellWidth(String(column.render(row, index)))),
       1,
     ),
   );

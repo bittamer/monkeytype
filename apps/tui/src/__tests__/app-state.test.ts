@@ -8,6 +8,7 @@ import { defaultTuiConfig, type TuiConfig } from "../config.js";
 import {
   createAppState,
   dispatchTerminalEvent,
+  moveDashboardRecentCursor,
   tickAppState,
   type TuiStatsSnapshot,
 } from "../state/app-state.js";
@@ -24,7 +25,7 @@ describe("TUI app state", () => {
       config: { mode: "words", mode2: 1 },
     });
 
-    expect(state.screen).toBe("menu");
+    expect(state.screen).toBe("dashboard");
     await dispatchTerminalEvent(state, { type: "submit", now: 0 });
     expect(state.screen).toBe("test");
 
@@ -53,7 +54,7 @@ describe("TUI app state", () => {
     expect(state.screen).toBe("stats");
 
     await dispatchTerminalEvent(state, { type: "submit", now: 1_000 });
-    expect(state.screen).toBe("menu");
+    expect(state.screen).toBe("dashboard");
 
     await dispatchTerminalEvent(state, {
       type: "insert",
@@ -155,7 +156,7 @@ describe("TUI app state", () => {
     expect(state.engine.getState().config.mode2).toBe(8);
 
     await dispatchTerminalEvent(state, { type: "quit", now: 3_000 });
-    expect(state.screen).toBe("menu");
+    expect(state.screen).toBe("dashboard");
   });
 
   it("runs numbered command palette commands", async () => {
@@ -174,7 +175,7 @@ describe("TUI app state", () => {
       now: 1_000,
     });
 
-    expect(state.screen).toBe("menu");
+    expect(state.screen).toBe("dashboard");
     expect(state.config.mode).toBe("words");
     expect(state.config.words).toBe(25);
     expect(state.engine.getState().config.mode2).toBe(25);
@@ -233,7 +234,7 @@ describe("TUI app state", () => {
     await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 0 });
     await dispatchTerminalEvent(state, { type: "insert", text: "4", now: 1 });
 
-    expect(state.screen).toBe("menu");
+    expect(state.screen).toBe("dashboard");
     expect(state.config.mode).toBe("time");
     expect(state.engine.getState().config.mode).toBe("time");
     expect(state.engine.getState().target).toContain("time-1");
@@ -241,7 +242,7 @@ describe("TUI app state", () => {
     await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 2 });
     await dispatchTerminalEvent(state, { type: "insert", text: "3", now: 3 });
 
-    expect(state.screen).toBe("menu");
+    expect(state.screen).toBe("dashboard");
     expect(state.config.mode).toBe("words");
     expect(state.engine.getState().config.mode).toBe("words");
     expect(state.engine.getState().target).toContain("words-2");
@@ -355,6 +356,7 @@ describe("TUI app state", () => {
     const rendered = stripAnsi(renderApp(state, { columns: 80, color: false }));
 
     expect(loads).toBe(2);
+    expect(rendered).toContain("Stats");
     expect(rendered).toContain("all time");
     expect(rendered).toContain("tests 2");
     expect(rendered).toContain("wpm 65.00  raw 67.00  best 70.00");
@@ -373,6 +375,112 @@ describe("TUI app state", () => {
     expect(
       stripAnsi(renderApp(state, { columns: 80, color: false })),
     ).toContain("mode average");
+  });
+
+  it("renders dashboard stats, empty states and actions", () => {
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      { loadStats: () => statsSnapshot(3) },
+    );
+    const rendered = stripAnsi(renderApp(state, { columns: 80, color: false }));
+
+    expect(rendered).toContain("Dashboard");
+    expect(rendered).toContain("all time");
+    expect(rendered).toContain("tests");
+    expect(rendered).toContain("recent");
+    expect(rendered).toContain("enter test");
+
+    const unavailable = createAppState({
+      words: ["one"],
+      config: { mode: "words", mode2: 1 },
+    });
+    expect(
+      stripAnsi(renderApp(unavailable, { columns: 80, color: false })),
+    ).toContain("local stats unavailable");
+
+    const empty = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      { loadStats: emptyStatsSnapshot },
+    );
+    expect(
+      stripAnsi(renderApp(empty, { columns: 80, color: false })),
+    ).toContain("none yet");
+  });
+
+  it("uses stack-backed back navigation for stats and nested overlays", async () => {
+    const state = createAppState({
+      words: ["done"],
+      config: { mode: "words", mode2: 1 },
+    });
+
+    await dispatchTerminalEvent(state, { type: "openSettings", now: 0 });
+    expect(state.screen).toBe("settings");
+    await dispatchTerminalEvent(state, { type: "openHelp", now: 1 });
+    expect(state.screen).toBe("help");
+    await dispatchTerminalEvent(state, { type: "quit", now: 2 });
+    expect(state.screen).toBe("settings");
+    await dispatchTerminalEvent(state, { type: "submit", now: 3 });
+    expect(state.screen).toBe("dashboard");
+
+    await dispatchTerminalEvent(state, { type: "submit", now: 4 });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "done",
+      now: 5,
+    });
+    expect(state.screen).toBe("result");
+    await dispatchTerminalEvent(state, { type: "insert", text: "s", now: 6 });
+    expect(state.screen).toBe("stats");
+    await dispatchTerminalEvent(state, { type: "submit", now: 7 });
+    expect(state.screen).toBe("result");
+    await dispatchTerminalEvent(state, { type: "insert", text: "m", now: 8 });
+    expect(state.screen).toBe("dashboard");
+  });
+
+  it("moves and renders dashboard recent selection", async () => {
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      { loadStats: manyResultsStatsSnapshot },
+    );
+
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain(">  00:00");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "j", now: 1 });
+    expect(state.lists.dashboardRecent).toEqual({ cursor: 1, offset: 0 });
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain(">  00:01");
+
+    await dispatchTerminalEvent(state, { type: "move", delta: 1, now: 2 });
+    expect(state.lists.dashboardRecent).toEqual({ cursor: 2, offset: 0 });
+    expect(
+      stripAnsi(renderApp(state, { columns: 30, color: false }))
+        .split("\n")
+        .every((line) => cellWidth(line) <= 30),
+    ).toBe(true);
+
+    moveDashboardRecentCursor(state, 3, 2);
+    expect(state.lists.dashboardRecent).toEqual({ cursor: 5, offset: 4 });
+
+    moveDashboardRecentCursor(state, 99, 2);
+    expect(state.lists.dashboardRecent).toEqual({ cursor: 5, offset: 4 });
+
+    moveDashboardRecentCursor(state, -99, 2);
+    expect(state.lists.dashboardRecent).toEqual({ cursor: 0, offset: 0 });
   });
 });
 
@@ -506,7 +614,7 @@ describe("TUI time rendering", () => {
 
     expect(
       stripAnsi(renderApp(state, { columns: 80, color: false })),
-    ).toContain("Main Menu");
+    ).toContain("Dashboard");
     expect(
       stripAnsi(
         renderMenuScreen(
@@ -648,6 +756,51 @@ function statsSnapshot(totalTests: number): TuiStatsSnapshot {
       },
     ],
     storagePath: "/tmp/monkeytype-tui.sqlite",
+  };
+}
+
+function emptyStatsSnapshot(): TuiStatsSnapshot {
+  const snapshot = statsSnapshot(0);
+  return {
+    ...snapshot,
+    local: {
+      ...snapshot.local,
+      totalTests: 0,
+      totalSeconds: 0,
+      averageWpm: 0,
+      averageRawWpm: 0,
+      bestWpm: 0,
+      totalXp: 0,
+      activeDays: 0,
+      currentStreak: 0,
+      bestStreak: 0,
+      lastActivityDay: null,
+    },
+    recentResults: [],
+    personalBests: [],
+    activityDays: [],
+    weakWords: [],
+    wpmHistory: [],
+  };
+}
+
+function manyResultsStatsSnapshot(): TuiStatsSnapshot {
+  const snapshot = statsSnapshot(6);
+  const first = snapshot
+    .recentResults[0] as TuiStatsSnapshot["recentResults"][0];
+  return {
+    ...snapshot,
+    recentResults: Array.from({ length: 6 }, (_, index) => ({
+      ...first,
+      id: `recent-${index}`,
+      createdAt: `2026-06-23T00:0${index}:00.000Z`,
+      result: {
+        ...result(),
+        wpm: 60 + index,
+        rawWpm: 62 + index,
+      },
+      tags: index % 2 === 0 ? ["daily"] : [],
+    })),
   };
 }
 

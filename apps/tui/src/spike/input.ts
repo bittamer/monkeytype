@@ -4,6 +4,7 @@ import { defaultTuiConfig, type TuiKeybindings } from "../config.js";
 export type TerminalInputEvent =
   | { type: "insert"; text: string; now: number }
   | { type: "deleteBackward"; granularity: "char" | "word"; now: number }
+  | { type: "move"; delta: number; now: number }
   | { type: "restart"; now: number }
   | { type: "openHelp"; now: number }
   | { type: "openSettings"; now: number }
@@ -40,6 +41,8 @@ export function normalizeKeypress(
   if (key.name === "backspace") {
     return { type: "deleteBackward", granularity: "char", now };
   }
+  if (key.name === "up") return { type: "move", delta: -1, now };
+  if (key.name === "down") return { type: "move", delta: 1, now };
   if (key.name === "return" || key.name === "enter") {
     return { type: "submit", now };
   }
