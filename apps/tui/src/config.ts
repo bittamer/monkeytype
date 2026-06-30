@@ -37,6 +37,7 @@ export type TuiConfig = {
   maxWordRows: number;
   showCommandHints: boolean;
   resultSaving: boolean;
+  replaySaving: boolean;
   defaultResultTags: string[];
   promptForTagsAfterTest: boolean;
   keybindings: TuiKeybindings;
@@ -88,6 +89,7 @@ export const defaultTuiConfig: TuiConfig = {
   maxWordRows: 5,
   showCommandHints: true,
   resultSaving: true,
+  replaySaving: true,
   defaultResultTags: [],
   promptForTagsAfterTest: false,
   keybindings: {
@@ -270,6 +272,10 @@ export function normalizeTuiConfig(value: unknown): TuiConfig {
     resultSaving: readBoolean(
       value["resultSaving"],
       defaultTuiConfig.resultSaving,
+    ),
+    replaySaving: readBoolean(
+      value["replaySaving"],
+      defaultTuiConfig.replaySaving,
     ),
     defaultResultTags: readTagList(value["defaultResultTags"]),
     promptForTagsAfterTest: readBoolean(

@@ -39,6 +39,18 @@ import {
   type CommandId,
   type CommandMatch,
 } from "./commands.js";
+import {
+  nextFunboxes,
+  nextSettingsTab,
+  SETTINGS_COLOR_MODE_VALUES,
+  SETTINGS_LANGUAGE_VALUES,
+  SETTINGS_MODE_VALUES,
+  SETTINGS_THEME_VALUES,
+  settingsItems,
+  settingsTabForKey,
+  type SettingsItemId,
+  type SettingsTab,
+} from "../settings-model.js";
 import { parseHistoryFilter } from "./history-filter.js";
 import {
   moveListCursor,
@@ -80,6 +92,7 @@ export type TuiAppState = {
   replay: TuiReplayState;
   tags: TuiTagState;
   session: TuiSessionState;
+  settings: TuiSettingsState;
   commandPalette: TuiCommandPaletteState;
   savedResult: SavedResult | null;
   resultStatus: string | null;
@@ -209,6 +222,12 @@ export type TuiSessionStore = {
   getSummary: (id: string) => SessionSummary | null;
 };
 
+export type TuiSettingsState = {
+  tab: SettingsTab;
+  lists: Record<SettingsTab, ListNavigationState>;
+  status: string | null;
+};
+
 export type TuiCommandPaletteState = {
   query: string;
   cursor: number;
@@ -247,6 +266,7 @@ export function createAppState(
     replay: createReplayState(),
     tags: createTagState(),
     session: createSessionState(options.sessionStore),
+    settings: createSettingsState(),
     commandPalette: createCommandPaletteState(),
     savedResult: null,
     resultStatus: null,
@@ -1025,8 +1045,20 @@ async function dispatchSettingsEvent(
   state: TuiAppState,
   event: TerminalInputEvent,
 ): Promise<boolean> {
-  if (event.type === "cancel" || event.type === "submit") {
+  if (event.type === "cancel") {
     closeOverlay(state);
+    return false;
+  }
+  if (event.type === "submit") {
+    await applySelectedSettingsItem(state, 1, event.now);
+    return false;
+  }
+  if (event.type === "restart") {
+    setSettingsTab(state, nextSettingsTab(state.settings.tab, 1));
+    return false;
+  }
+  if (event.type === "move") {
+    moveSettingsCursor(state, event.delta);
     return false;
   }
   if (event.type === "openHelp") {
@@ -1038,9 +1070,7 @@ async function dispatchSettingsEvent(
     return false;
   }
   if (event.type !== "insert") return false;
-  if (event.text.toLowerCase() === "q") return true;
-
-  await applySettingsKey(state, event.text, event.now);
+  if (await applySettingsInsertKey(state, event.text, event.now)) return true;
   return false;
 }
 
@@ -1310,6 +1340,19 @@ function selectedTag(state: TuiAppState): TagSummary | null {
 }
 
 function saveTagEditor(state: TuiAppState): void {
+  if (state.tags.inputMode === "defaultTags") {
+    state.config.defaultResultTags = parseTagListInput(state.tags.draft);
+    state.tags = {
+      ...state.tags,
+      inputMode: "none",
+      draft: "",
+      editingResultId: null,
+      status: `default tags ${state.config.defaultResultTags.join(" ") || "none"}`,
+    };
+    goBack(state);
+    return;
+  }
+
   if (
     state.tags.inputMode !== "resultTags" ||
     state.tags.editingResultId === null ||
@@ -1937,53 +1980,501 @@ async function applySettingsKey(
 ): Promise<void> {
   switch (text.toLowerCase()) {
     case "w":
-      await setMode(state, "words", now);
+      if (await setMode(state, "words", now))
+        setSettingsStatus(state, "mode words");
       break;
     case "t":
-      await setMode(state, "time", now);
+      if (await setMode(state, "time", now))
+        setSettingsStatus(state, "mode time");
       break;
     case "o":
-      await setMode(state, "quote", now);
+      if (await setMode(state, "quote", now))
+        setSettingsStatus(state, "mode quote");
       break;
     case "p":
-      state.config.punctuation = !state.config.punctuation;
-      await restartWithConfig(state, now);
+      if (
+        await updateConfigWithRestart(state, now, (config) => {
+          config.punctuation = !config.punctuation;
+        })
+      ) {
+        setSettingsStatus(
+          state,
+          `punctuation ${onOffSetting(state.config.punctuation)}`,
+        );
+      }
       break;
     case "n":
-      state.config.numbers = !state.config.numbers;
-      await restartWithConfig(state, now);
+      if (
+        await updateConfigWithRestart(state, now, (config) => {
+          config.numbers = !config.numbers;
+        })
+      ) {
+        setSettingsStatus(
+          state,
+          `numbers ${onOffSetting(state.config.numbers)}`,
+        );
+      }
       break;
     case "d":
-      state.config.difficulty = nextValue(state.config.difficulty, [
-        "normal",
-        "expert",
-        "master",
-      ]);
-      await restartWithConfig(state, now);
+      if (
+        await updateConfigWithRestart(state, now, (config) => {
+          config.difficulty = nextValue(config.difficulty, [
+            "normal",
+            "expert",
+            "master",
+          ]);
+        })
+      ) {
+        setSettingsStatus(state, `difficulty ${state.config.difficulty}`);
+      }
       break;
     case "s":
-      state.config.stopOnError = nextValue(state.config.stopOnError, [
-        "off",
-        "word",
-        "letter",
-      ]);
-      await restartWithConfig(state, now);
+      if (
+        await updateConfigWithRestart(state, now, (config) => {
+          config.stopOnError = nextValue(config.stopOnError, [
+            "off",
+            "word",
+            "letter",
+          ]);
+        })
+      ) {
+        setSettingsStatus(state, `stop on error ${state.config.stopOnError}`);
+      }
       break;
     case "r":
       state.config.resultSaving = !state.config.resultSaving;
+      setSettingsStatus(
+        state,
+        `save results ${onOffSetting(state.config.resultSaving)}`,
+      );
       break;
     case "c":
       state.config.compactMode = !state.config.compactMode;
+      setSettingsStatus(
+        state,
+        `compact mode ${onOffSetting(state.config.compactMode)}`,
+      );
       break;
     case "+":
-      await adjustLimit(state, 1, now);
+      await adjustSettingsNumberOrLimit(state, 1, now);
       break;
     case "-":
-      await adjustLimit(state, -1, now);
+      await adjustSettingsNumberOrLimit(state, -1, now);
       break;
     default:
       break;
   }
+}
+
+async function applySettingsInsertKey(
+  state: TuiAppState,
+  text: string,
+  now: number,
+): Promise<boolean> {
+  const key = text.toLowerCase();
+  if (key === "q") return true;
+  if (key === "b") {
+    closeOverlay(state);
+    return false;
+  }
+  if (key === "j") {
+    moveSettingsCursor(state, 1);
+    return false;
+  }
+  if (key === "k") {
+    moveSettingsCursor(state, -1);
+    return false;
+  }
+  if (key === "h" || key === "[") {
+    setSettingsTab(state, nextSettingsTab(state.settings.tab, -1));
+    return false;
+  }
+  if (key === "l" || key === "]") {
+    setSettingsTab(state, nextSettingsTab(state.settings.tab, 1));
+    return false;
+  }
+  const tab = settingsTabForKey(key);
+  if (tab !== null) {
+    setSettingsTab(state, tab);
+    return false;
+  }
+  if (key === " ") {
+    await applySelectedSettingsItem(state, 1, now);
+    return false;
+  }
+
+  await applySettingsKey(state, text, now);
+  return false;
+}
+
+async function applySelectedSettingsItem(
+  state: TuiAppState,
+  direction: number,
+  now: number,
+): Promise<void> {
+  const item = selectedSettingsItem(state);
+  if (item === null) return;
+  await applySettingsItem(state, item.id, direction, now);
+}
+
+async function applySettingsItem(
+  state: TuiAppState,
+  id: SettingsItemId,
+  direction: number,
+  now: number,
+): Promise<void> {
+  switch (id) {
+    case "mode":
+      if (
+        await updateConfigWithRestart(state, now, (config) => {
+          config.mode = cycleValue(
+            config.mode,
+            SETTINGS_MODE_VALUES,
+            direction,
+          );
+        })
+      ) {
+        setSettingsStatus(state, `mode ${state.config.mode}`);
+      }
+      break;
+    case "words":
+      if (state.config.mode === "words") {
+        if (
+          !(await updateConfigWithRestart(state, now, (config) => {
+            config.words = clamp(config.words + direction * 5, 1, 1000);
+          }))
+        ) {
+          break;
+        }
+      } else {
+        state.config.words = clamp(state.config.words + direction * 5, 1, 1000);
+      }
+      setSettingsStatus(state, `words ${state.config.words}`);
+      break;
+    case "time":
+      if (state.config.mode === "time") {
+        if (
+          !(await updateConfigWithRestart(state, now, (config) => {
+            config.time = clamp(config.time + direction * 5, 1, 3600);
+          }))
+        ) {
+          break;
+        }
+      } else {
+        state.config.time = clamp(state.config.time + direction * 5, 1, 3600);
+      }
+      setSettingsStatus(state, `time ${state.config.time}s`);
+      break;
+    case "quoteLength":
+      if (state.config.mode === "quote") {
+        if (
+          !(await updateConfigWithRestart(state, now, (config) => {
+            config.quoteLength = cycleValue(
+              config.quoteLength,
+              [0, 1, 2, 3] as const,
+              direction,
+            );
+            config.quoteId = null;
+          }))
+        ) {
+          break;
+        }
+      } else {
+        state.config.quoteLength = cycleValue(
+          state.config.quoteLength,
+          [0, 1, 2, 3] as const,
+          direction,
+        );
+        state.config.quoteId = null;
+      }
+      setSettingsStatus(state, `quote length ${state.config.quoteLength}`);
+      break;
+    case "language":
+      if (
+        await updateConfigWithRestart(state, now, (config) => {
+          config.language = cycleValue(
+            config.language,
+            SETTINGS_LANGUAGE_VALUES,
+            direction,
+          );
+        })
+      ) {
+        setSettingsStatus(state, `language ${state.config.language}`);
+      }
+      break;
+    case "punctuation":
+      if (
+        await updateConfigWithRestart(state, now, (config) => {
+          config.punctuation = !config.punctuation;
+        })
+      ) {
+        setSettingsStatus(
+          state,
+          `punctuation ${onOffSetting(state.config.punctuation)}`,
+        );
+      }
+      break;
+    case "numbers":
+      if (
+        await updateConfigWithRestart(state, now, (config) => {
+          config.numbers = !config.numbers;
+        })
+      ) {
+        setSettingsStatus(
+          state,
+          `numbers ${onOffSetting(state.config.numbers)}`,
+        );
+      }
+      break;
+    case "difficulty":
+      if (
+        await updateConfigWithRestart(state, now, (config) => {
+          config.difficulty = cycleValue(
+            config.difficulty,
+            ["normal", "expert", "master"] as const,
+            direction,
+          );
+        })
+      ) {
+        setSettingsStatus(state, `difficulty ${state.config.difficulty}`);
+      }
+      break;
+    case "stopOnError":
+      if (
+        await updateConfigWithRestart(state, now, (config) => {
+          config.stopOnError = cycleValue(
+            config.stopOnError,
+            ["off", "word", "letter"] as const,
+            direction,
+          );
+        })
+      ) {
+        setSettingsStatus(state, `stop on error ${state.config.stopOnError}`);
+      }
+      break;
+    case "blindMode":
+      if (
+        await updateConfigWithRestart(state, now, (config) => {
+          config.blindMode = !config.blindMode;
+        })
+      ) {
+        setSettingsStatus(
+          state,
+          `blind mode ${onOffSetting(state.config.blindMode)}`,
+        );
+      }
+      break;
+    case "lazyMode":
+      if (
+        await updateConfigWithRestart(state, now, (config) => {
+          config.lazyMode = !config.lazyMode;
+        })
+      ) {
+        setSettingsStatus(
+          state,
+          `lazy mode ${onOffSetting(state.config.lazyMode)}`,
+        );
+      }
+      break;
+    case "funbox":
+      if (
+        await updateConfigWithRestart(state, now, (config) => {
+          config.funboxes = nextFunboxes(config.funboxes, direction);
+        })
+      ) {
+        setSettingsStatus(
+          state,
+          `funbox ${state.config.funboxes.join(", ") || "none"}`,
+        );
+      }
+      break;
+    case "theme":
+      state.config.theme = cycleValue(
+        state.config.theme,
+        SETTINGS_THEME_VALUES,
+        direction,
+      );
+      setSettingsStatus(state, `theme ${state.config.theme} after restart`);
+      break;
+    case "colorMode":
+      state.config.colorMode = cycleValue(
+        state.config.colorMode,
+        SETTINGS_COLOR_MODE_VALUES,
+        direction,
+      );
+      setSettingsStatus(state, `color mode ${state.config.colorMode}`);
+      break;
+    case "compactMode":
+      state.config.compactMode = !state.config.compactMode;
+      setSettingsStatus(
+        state,
+        `compact mode ${onOffSetting(state.config.compactMode)}`,
+      );
+      break;
+    case "maxWordRows":
+      state.config.maxWordRows = clamp(
+        state.config.maxWordRows + direction,
+        1,
+        20,
+      );
+      setSettingsStatus(state, `max word rows ${state.config.maxWordRows}`);
+      break;
+    case "showCommandHints":
+      state.config.showCommandHints = !state.config.showCommandHints;
+      setSettingsStatus(
+        state,
+        `command hints ${onOffSetting(state.config.showCommandHints)}`,
+      );
+      break;
+    case "resultSaving":
+      state.config.resultSaving = !state.config.resultSaving;
+      setSettingsStatus(
+        state,
+        `save results ${onOffSetting(state.config.resultSaving)}`,
+      );
+      break;
+    case "replaySaving":
+      state.config.replaySaving = !state.config.replaySaving;
+      setSettingsStatus(
+        state,
+        `save replays ${onOffSetting(state.config.replaySaving)}`,
+      );
+      break;
+    case "defaultResultTags":
+      openDefaultTagsEditor(state);
+      break;
+    case "promptForTagsAfterTest":
+      state.config.promptForTagsAfterTest =
+        !state.config.promptForTagsAfterTest;
+      setSettingsStatus(
+        state,
+        `prompt after test ${onOffSetting(state.config.promptForTagsAfterTest)}`,
+      );
+      break;
+    case "openTags":
+      openTags(state);
+      break;
+    default:
+      setSettingsStatus(state, "read only");
+      break;
+  }
+}
+
+async function adjustSettingsNumberOrLimit(
+  state: TuiAppState,
+  direction: number,
+  now: number,
+): Promise<void> {
+  const item = selectedSettingsItem(state);
+  if (
+    item !== null &&
+    (item.id === "words" || item.id === "time" || item.id === "maxWordRows")
+  ) {
+    await applySettingsItem(state, item.id, direction, now);
+    return;
+  }
+  if (await adjustLimit(state, direction, now)) {
+    setSettingsStatus(
+      state,
+      state.config.mode === "time"
+        ? `time ${state.config.time}s`
+        : `words ${state.config.words}`,
+    );
+  }
+}
+
+function moveSettingsCursor(state: TuiAppState, delta: number): void {
+  const items = settingsItems(state.config, state.settings.tab);
+  const current = currentSettingsList(state);
+  state.settings = {
+    ...state.settings,
+    lists: {
+      ...state.settings.lists,
+      [state.settings.tab]: moveListCursor(
+        current,
+        items.length,
+        delta,
+        items.length,
+      ),
+    },
+    status: null,
+  };
+}
+
+function setSettingsTab(state: TuiAppState, tab: SettingsTab): void {
+  state.settings = {
+    ...state.settings,
+    tab,
+    status: null,
+  };
+}
+
+function selectedSettingsItem(
+  state: TuiAppState,
+): { id: SettingsItemId } | null {
+  const items = settingsItems(state.config, state.settings.tab);
+  return items[currentSettingsList(state).cursor] ?? items[0] ?? null;
+}
+
+function currentSettingsList(state: TuiAppState): ListNavigationState {
+  return state.settings.lists[state.settings.tab];
+}
+
+function setSettingsStatus(state: TuiAppState, status: string): void {
+  state.settings = { ...state.settings, status };
+}
+
+async function updateConfigWithRestart(
+  state: TuiAppState,
+  now: number,
+  mutate: (config: TuiConfig) => void,
+): Promise<boolean> {
+  const previousConfig = cloneTuiConfig(state.config);
+  const previousSeed = state.contentSeed;
+  mutate(state.config);
+  try {
+    await restartWithConfig(state, now);
+    return true;
+  } catch (error) {
+    state.config = previousConfig;
+    state.contentSeed = previousSeed;
+    setSettingsStatus(
+      state,
+      error instanceof Error ? error.message : "config update failed",
+    );
+    return false;
+  }
+}
+
+function createSettingsState(): TuiSettingsState {
+  return {
+    tab: "test",
+    lists: {
+      test: { cursor: 0, offset: 0 },
+      appearance: { cursor: 0, offset: 0 },
+      saving: { cursor: 0, offset: 0 },
+      tags: { cursor: 0, offset: 0 },
+      keys: { cursor: 0, offset: 0 },
+    },
+    status: null,
+  };
+}
+
+function onOffSetting(value: boolean): string {
+  return value ? "on" : "off";
+}
+
+function cycleValue<const T>(
+  current: T,
+  values: readonly T[],
+  direction: number,
+): T {
+  const currentIndex = values.indexOf(current);
+  const index = currentIndex === -1 ? 0 : currentIndex;
+  const next =
+    (index + direction + values.length * Math.ceil(Math.abs(direction) + 1)) %
+    values.length;
+  return values[next] ?? values[0] ?? current;
 }
 
 async function runLegacyPaletteNumber(
@@ -2084,13 +2575,15 @@ async function runCommandById(
       goHome(state);
       break;
     case "togglePunctuation":
-      state.config.punctuation = !state.config.punctuation;
-      await restartWithConfig(state, now);
+      await updateConfigWithRestart(state, now, (config) => {
+        config.punctuation = !config.punctuation;
+      });
       closePaletteIfOpen(state);
       break;
     case "toggleNumbers":
-      state.config.numbers = !state.config.numbers;
-      await restartWithConfig(state, now);
+      await updateConfigWithRestart(state, now, (config) => {
+        config.numbers = !config.numbers;
+      });
       closePaletteIfOpen(state);
       break;
     case "toggleResultSaving":
@@ -2115,15 +2608,17 @@ async function runCommandById(
       closePaletteIfOpen(state);
       break;
     case "words25":
-      state.config.mode = "words";
-      state.config.words = 25;
-      await restartWithConfig(state, now);
+      await updateConfigWithRestart(state, now, (config) => {
+        config.mode = "words";
+        config.words = 25;
+      });
       closePaletteIfOpen(state);
       break;
     case "time30":
-      state.config.mode = "time";
-      state.config.time = 30;
-      await restartWithConfig(state, now);
+      await updateConfigWithRestart(state, now, (config) => {
+        config.mode = "time";
+        config.time = 30;
+      });
       closePaletteIfOpen(state);
       break;
     case "quote":
@@ -2258,21 +2753,26 @@ async function setQuoteLength(
   state: TuiAppState,
   quoteLength: TuiConfig["quoteLength"],
   now: number,
-): Promise<void> {
-  state.config.quoteLength = quoteLength;
-  state.config.quoteId = null;
-  await setMode(state, "quote", now);
+): Promise<boolean> {
+  const updated = await updateConfigWithRestart(state, now, (config) => {
+    config.quoteLength = quoteLength;
+    config.quoteId = null;
+    config.mode = "quote";
+  });
   closePaletteIfOpen(state);
+  return updated;
 }
 
 async function setLanguage(
   state: TuiAppState,
   language: string,
   now: number,
-): Promise<void> {
-  state.config.language = language;
-  await restartWithConfig(state, now);
+): Promise<boolean> {
+  const updated = await updateConfigWithRestart(state, now, (config) => {
+    config.language = language;
+  });
   closePaletteIfOpen(state);
+  return updated;
 }
 
 function setTheme(state: TuiAppState, theme: string): void {
@@ -2490,22 +2990,24 @@ async function setMode(
   state: TuiAppState,
   mode: TuiMode,
   now: number,
-): Promise<void> {
-  state.config.mode = mode;
-  await restartWithConfig(state, now);
+): Promise<boolean> {
+  return await updateConfigWithRestart(state, now, (config) => {
+    config.mode = mode;
+  });
 }
 
 async function adjustLimit(
   state: TuiAppState,
   delta: number,
   now: number,
-): Promise<void> {
-  if (state.config.mode === "time") {
-    state.config.time = clamp(state.config.time + delta * 5, 1, 3600);
-  } else {
-    state.config.words = clamp(state.config.words + delta * 5, 1, 1000);
-  }
-  await restartWithConfig(state, now);
+): Promise<boolean> {
+  return await updateConfigWithRestart(state, now, (config) => {
+    if (config.mode === "time") {
+      config.time = clamp(config.time + delta * 5, 1, 3600);
+    } else {
+      config.words = clamp(config.words + delta * 5, 1, 1000);
+    }
+  });
 }
 
 async function restartWithConfig(

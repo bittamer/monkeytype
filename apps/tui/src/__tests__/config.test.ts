@@ -101,6 +101,7 @@ describe("TUI config", () => {
           language: "english_1k",
           defaultResultTags: ["Daily", "Daily", " warmup ", "##Focus"],
           promptForTagsAfterTest: true,
+          replaySaving: false,
           compactMode: true,
           maxWordRows: 99,
           unknown: true,
@@ -114,6 +115,7 @@ describe("TUI config", () => {
       language: "english_1k",
       defaultResultTags: ["Daily", "warmup", "Focus"],
       promptForTagsAfterTest: true,
+      replaySaving: false,
       compactMode: true,
       maxWordRows: 20,
     });

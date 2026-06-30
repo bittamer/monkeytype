@@ -62,7 +62,12 @@ export function renderApp(state: TuiAppState, options: RenderOptions): string {
     case "sessions":
       return renderSessionsScreen(state.session, options);
     case "settings":
-      return renderSettingsScreen(state.config, options);
+      return renderSettingsScreen(
+        state.config,
+        state.settings,
+        options,
+        state.stats?.storagePath ?? null,
+      );
     case "help":
       return renderHelpScreen(state.config, options);
     case "commandPalette":

@@ -6,7 +6,7 @@ import { openResultStore } from "@monkeytype/local-user-data";
 import { loadQuotes } from "@monkeytype/terminal-assets";
 import { TypingEngine, type TypingResult } from "@monkeytype/typing-core";
 import { describe, expect, it } from "vitest";
-import { defaultTuiConfig } from "../config.js";
+import { defaultTuiConfig, loadTuiConfig } from "../config.js";
 import { stripAnsi } from "../spike/ansi.js";
 import {
   parseTuiArgs,
@@ -794,6 +794,102 @@ describe("TUI asset options", () => {
         process.env["MONKEYTYPE_TUI_DATA_DIR"] = oldDataDir;
       }
     }
+  });
+
+  it("can disable replay storage for interactive results", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
+    const configPath = path.join(dataDir, "config.json");
+    const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
+    process.env["MONKEYTYPE_TUI_DATA_DIR"] = dataDir;
+    await writeFile(
+      configPath,
+      `${JSON.stringify({
+        app: "monkeytype-tui",
+        schemaVersion: 1,
+        config: {
+          ...defaultTuiConfig,
+          mode: "custom",
+          customText: "abc",
+          replaySaving: false,
+        },
+      })}\n`,
+      "utf8",
+    );
+
+    try {
+      let now = 0;
+      await runSpikeTui({
+        argv: ["--config", configPath, "--color-mode", "none"],
+        stdin: createInteractiveInput("\nabcq"),
+        stdout: createInteractiveOutput(),
+        stderr: createBufferedStream(),
+        now: () => {
+          now += 1_000;
+          return now;
+        },
+      });
+
+      const store = await openResultStore();
+      try {
+        const saved = store.listResults({ limit: 1 })[0];
+        expect(saved).toBeDefined();
+        expect(
+          saved === undefined ? [] : store.getReplayEvents(saved.id),
+        ).toEqual([]);
+      } finally {
+        store.close();
+      }
+    } finally {
+      if (oldDataDir === undefined) {
+        delete process.env["MONKEYTYPE_TUI_DATA_DIR"];
+      } else {
+        process.env["MONKEYTYPE_TUI_DATA_DIR"] = oldDataDir;
+      }
+    }
+  });
+
+  it("updates and persists settings through the interactive UI", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
+    const configPath = path.join(dataDir, "config.json");
+    const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
+    process.env["MONKEYTYPE_TUI_DATA_DIR"] = dataDir;
+    await writeFile(
+      configPath,
+      `${JSON.stringify({
+        app: "monkeytype-tui",
+        schemaVersion: 1,
+        config: defaultTuiConfig,
+      })}\n`,
+      "utf8",
+    );
+    const stdout = createInteractiveOutput();
+
+    try {
+      await runSpikeTui({
+        argv: ["--config", configPath, "--color-mode", "none"],
+        stdin: createInteractiveInput("g2jjj+\u001bq"),
+        stdout,
+        stderr: createBufferedStream(),
+        now: () => 0,
+      });
+
+      await expect(
+        loadTuiConfig({ cliPath: configPath }),
+      ).resolves.toMatchObject({
+        config: {
+          maxWordRows: defaultTuiConfig.maxWordRows + 1,
+        },
+      });
+    } finally {
+      if (oldDataDir === undefined) {
+        delete process.env["MONKEYTYPE_TUI_DATA_DIR"];
+      } else {
+        process.env["MONKEYTYPE_TUI_DATA_DIR"] = oldDataDir;
+      }
+    }
+
+    expect(stdout.output()).toContain("Settings");
+    expect(stdout.output()).toContain("max word rows 6");
   });
 
   it("associates interactive results with an active session", async () => {

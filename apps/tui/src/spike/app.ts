@@ -263,7 +263,7 @@ async function runInteractive(
         terminalRows: options.stdout.rows ?? null,
         practiceWords: practiceWordsFromSnapshot(snapshot),
         tags: mergeTags(state.config.defaultResultTags, options.resultTags),
-        eventLog: snapshot.eventLog,
+        eventLog: state.config.replaySaving ? snapshot.eventLog : [],
         sessionId: state.session.active?.id ?? null,
       });
       savedResultId = saved.id;

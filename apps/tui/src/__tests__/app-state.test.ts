@@ -170,6 +170,147 @@ describe("TUI app state", () => {
     expect(state.screen).toBe("dashboard");
   });
 
+  it("navigates tabbed settings and applies selected rows", async () => {
+    const state = createAppState(
+      {
+        words: ["one", "two", "three"],
+        config: { mode: "words", mode2: 3 },
+      },
+      { ...defaultTuiConfig, words: 3 },
+    );
+
+    await dispatchTerminalEvent(state, { type: "openSettings", now: 0 });
+    await dispatchTerminalEvent(state, { type: "move", delta: 1, now: 1 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "+", now: 2 });
+
+    expect(state.settings.tab).toBe("test");
+    expect(state.settings.lists.test.cursor).toBe(1);
+    expect(state.config.words).toBe(8);
+    expect(state.engine.getState().config.mode2).toBe(8);
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "2", now: 3 });
+    await dispatchTerminalEvent(state, { type: "move", delta: 3, now: 4 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "+", now: 5 });
+
+    expect(state.settings.tab).toBe("appearance");
+    expect(state.settings.lists.appearance.cursor).toBe(3);
+    expect(state.config.maxWordRows).toBe(6);
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "1", now: 6 });
+    expect(state.settings.tab).toBe("test");
+    expect(state.settings.lists.test.cursor).toBe(1);
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "3", now: 7 });
+    await dispatchTerminalEvent(state, { type: "submit", now: 8 });
+    await dispatchTerminalEvent(state, { type: "move", delta: 1, now: 9 });
+    await dispatchTerminalEvent(state, { type: "submit", now: 10 });
+
+    expect(state.config.resultSaving).toBe(false);
+    expect(state.config.replaySaving).toBe(false);
+  });
+
+  it("cycles selected settings with enter", async () => {
+    const state = createAppState(
+      {
+        words: ["one", "two", "three"],
+        config: { mode: "words", mode2: 3 },
+      },
+      { ...defaultTuiConfig, words: 3 },
+    );
+
+    await dispatchTerminalEvent(state, { type: "openSettings", now: 0 });
+    await dispatchTerminalEvent(state, { type: "submit", now: 1 });
+
+    expect(state.config.mode).toBe("time");
+    expect(state.engine.getState().config.mode).toBe("time");
+    expect(state.settings.status).toBe("mode time");
+  });
+
+  it("cycles mode settings through zen before unavailable custom mode", async () => {
+    const state = createAppState(
+      {
+        words: ["one", "two", "three"],
+        config: { mode: "words", mode2: 3 },
+      },
+      { ...defaultTuiConfig, words: 3 },
+    );
+
+    await dispatchTerminalEvent(state, { type: "openSettings", now: 0 });
+    await dispatchTerminalEvent(state, { type: "submit", now: 1 });
+    await dispatchTerminalEvent(state, { type: "submit", now: 2 });
+    await dispatchTerminalEvent(state, { type: "submit", now: 3 });
+
+    expect(state.config.mode).toBe("zen");
+    expect(state.settings.status).toBe("mode zen");
+  });
+
+  it("saves default result tags from the settings tag editor", async () => {
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+    );
+
+    await dispatchTerminalEvent(state, { type: "openSettings", now: 0 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "4", now: 1 });
+    await dispatchTerminalEvent(state, { type: "submit", now: 2 });
+    expect(state.screen).toBe("tagEditor");
+
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "Daily Focus",
+      now: 3,
+    });
+    await dispatchTerminalEvent(state, { type: "submit", now: 4 });
+
+    expect(state.screen).toBe("settings");
+    expect(state.config.defaultResultTags).toEqual(["Daily", "Focus"]);
+    expect(state.tags.status).toBe("default tags Daily Focus");
+  });
+
+  it("rolls back settings changes when config resolution fails", async () => {
+    const state = createAppState(
+      resolvedOptions("words", 0, 3),
+      { ...defaultTuiConfig, words: 3 },
+      {
+        resolveEngineOptions: async (config) => {
+          if (config.numbers) throw new Error("bad numbers");
+          return resolvedOptions(config.mode, 0, config.words);
+        },
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "openSettings", now: 0 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "n", now: 1 });
+
+    expect(state.config.numbers).toBe(false);
+    expect(state.engine.getState().config.numbers).toBe(false);
+    expect(state.settings.status).toBe("bad numbers");
+    expect(state.contentSeed).toBe(0);
+  });
+
+  it("rolls back command palette config restarts when resolution fails", async () => {
+    const state = createAppState(
+      resolvedOptions("words", 0, 3),
+      { ...defaultTuiConfig, words: 3 },
+      {
+        resolveEngineOptions: async (config) => {
+          if (config.punctuation) throw new Error("bad punctuation");
+          return resolvedOptions(config.mode, 0, config.words);
+        },
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 0 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "1", now: 1 });
+
+    expect(state.config.punctuation).toBe(false);
+    expect(state.engine.getState().config.punctuation).toBe(false);
+    expect(state.contentSeed).toBe(0);
+  });
+
   it("runs numbered command palette commands", async () => {
     const state = createAppState(
       {
@@ -714,7 +855,7 @@ describe("TUI app state", () => {
     expect(state.screen).toBe("help");
     await dispatchTerminalEvent(state, { type: "cancel", now: 2 });
     expect(state.screen).toBe("settings");
-    await dispatchTerminalEvent(state, { type: "submit", now: 3 });
+    await dispatchTerminalEvent(state, { type: "cancel", now: 3 });
     expect(state.screen).toBe("dashboard");
 
     await dispatchTerminalEvent(state, { type: "submit", now: 4 });
@@ -1416,7 +1557,7 @@ describe("TUI time rendering", () => {
     await dispatchTerminalEvent(state, { type: "openSettings", now: 0 });
     const settings = stripAnsi(renderApp(state, { columns: 80, color: false }));
     expect(settings).toContain("Settings");
-    expect(settings).toContain("w/t/o mode");
+    expect(settings).toContain("[1 test]");
 
     await dispatchTerminalEvent(state, { type: "openHelp", now: 1_000 });
     expect(
@@ -1447,7 +1588,7 @@ describe("TUI time rendering", () => {
     );
 
     expect(rendered.split("\n")).toHaveLength(8);
-    expect(rendered).toContain("... more");
+    expect(rendered).toContain("esc back");
   });
 });
 
