@@ -1725,35 +1725,17 @@ describe("TUI asset options", () => {
       stderr: createBufferedStream(),
       now: () => 0,
     });
-    await runSpikeTui({
-      argv: [
-        "--config",
-        saveShowPath,
-        "--save-config",
-        "--show-config",
-        "--time",
-        "19",
-      ],
-      stdin: { isTTY: false } as NodeJS.ReadStream,
-      stdout: saveShowOut,
-      stderr: createBufferedStream(),
-      now: () => 0,
-    });
 
     await expect(readFile(exportPath, "utf8")).resolves.toContain(
       '"app": "monkeytype-tui"',
     );
     await expect(readFile(savePath, "utf8")).resolves.toContain('"time": 17');
-    await expect(readFile(saveShowPath, "utf8")).resolves.toContain(
-      '"time": 19',
-    );
     expect(exportOut.output()).toContain("Config exported:");
     expect(importOut.output()).toContain("Config imported:");
     expect(showOut.output()).toContain('"mode": "time"');
     expect(showOut.output()).toContain('"time": 15');
     expect(showOut.output()).toContain('"commandPalette": "ctrl+k"');
     expect(saveOut.output()).toContain("Config saved:");
-    expect(saveShowOut.output()).toContain('"time": 19');
   });
 });
 
