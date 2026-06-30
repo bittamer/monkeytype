@@ -24,6 +24,7 @@ import type {
   WpmDistributionBucket,
   WpmHistoryPoint,
 } from "@monkeytype/local-user-data";
+import { graphemes } from "../spike/unicode.js";
 import {
   cloneTuiConfig,
   defaultTuiConfig,
@@ -964,7 +965,7 @@ function dispatchTagEditorEvent(
         draft:
           event.granularity === "word"
             ? deleteLastFilterWord(state.tags.draft)
-            : state.tags.draft.slice(0, -1),
+            : deleteLastGrapheme(state.tags.draft),
       };
       return false;
     case "insert":
@@ -1000,7 +1001,7 @@ function dispatchTagInputEvent(
         draft:
           event.granularity === "word"
             ? deleteLastFilterWord(state.tags.draft)
-            : state.tags.draft.slice(0, -1),
+            : deleteLastGrapheme(state.tags.draft),
       };
       return false;
     case "insert":
@@ -1042,7 +1043,7 @@ async function dispatchLibraryInputEvent(
         draft:
           event.granularity === "word"
             ? deleteLastFilterWord(state.library.draft)
-            : state.library.draft.slice(0, -1),
+            : deleteLastGrapheme(state.library.draft),
       };
       return false;
     case "insert":
@@ -1241,7 +1242,7 @@ function dispatchHistoryFilterInputEvent(
         filterText:
           event.granularity === "word"
             ? deleteLastFilterWord(state.history.filterText)
-            : state.history.filterText.slice(0, -1),
+            : deleteLastGrapheme(state.history.filterText),
       };
       return false;
     case "insert":
@@ -1328,7 +1329,7 @@ async function dispatchCommandPaletteEvent(
       query:
         event.granularity === "word"
           ? deleteLastFilterWord(state.commandPalette.query)
-          : state.commandPalette.query.slice(0, -1),
+          : deleteLastGrapheme(state.commandPalette.query),
       cursor: 0,
       status: null,
     };
@@ -3953,6 +3954,12 @@ function tagFilterText(tag: string): string {
 
 function deleteLastFilterWord(value: string): string {
   return value.trimEnd().replace(/\S+$/u, "");
+}
+
+function deleteLastGrapheme(value: string): string {
+  const parts = graphemes(value);
+  parts.pop();
+  return parts.join("");
 }
 
 function shortId(id: string): string {

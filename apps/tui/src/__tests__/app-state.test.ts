@@ -435,6 +435,53 @@ describe("TUI app state", () => {
     expect(state.engine.getState().target).toBe("quote-1");
   });
 
+  it("deletes one grapheme in text-entry surfaces", async () => {
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      { historyStore: historyStore([]), tagStore: tagStore([], []) },
+    );
+
+    await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 0 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "😀", now: 1 });
+    await dispatchTerminalEvent(state, {
+      type: "deleteBackward",
+      granularity: "char",
+      now: 2,
+    });
+    expect(state.commandPalette.query).toBe("");
+
+    await dispatchTerminalEvent(state, { type: "cancel", now: 3 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "h", now: 4 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "/", now: 5 });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "e\u0301",
+      now: 6,
+    });
+    await dispatchTerminalEvent(state, {
+      type: "deleteBackward",
+      granularity: "char",
+      now: 7,
+    });
+    expect(state.history.filterText).toBe("");
+
+    await dispatchTerminalEvent(state, { type: "cancel", now: 8 });
+    await dispatchTerminalEvent(state, { type: "cancel", now: 9 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "#", now: 10 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "n", now: 11 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "😀", now: 12 });
+    await dispatchTerminalEvent(state, {
+      type: "deleteBackward",
+      granularity: "char",
+      now: 13,
+    });
+    expect(state.tags.draft).toBe("");
+  });
+
   it("changes mode through the command palette and starts that test", async () => {
     const state = createAppState(
       resolvedOptions("words", 0, 3),
