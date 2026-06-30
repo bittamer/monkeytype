@@ -4,7 +4,8 @@ import type { RenderOptions } from "./types.js";
 
 export function renderScreen(lines: string[], options: RenderOptions): string {
   const fitted = fitScreenLines(lines, options);
-  return `${ansi.clear}${background(options)}${fitted.join("\n")}${ansi.reset}`;
+  const controls = options.screenControls !== false;
+  return `${controls ? ansi.clear : ""}${background(options)}${fitted.join("\n")}${controls ? ansi.reset : ""}`;
 }
 
 export function renderScreenWithFooter(

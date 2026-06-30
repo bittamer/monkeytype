@@ -6,6 +6,7 @@ export type RenderOptions = {
   color: boolean;
   colorMode?: ResolvedColorMode;
   theme?: AnsiTheme;
+  screenControls?: boolean;
   now?: number;
   maxWordRows?: number;
   compact?: boolean;

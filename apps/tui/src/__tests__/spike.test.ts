@@ -866,6 +866,28 @@ describe("TUI asset options", () => {
     expect(colorOut.output()).toContain("[38;2;");
   });
 
+  it("prints plain self-test output without screen controls when stdout is not a TTY", async () => {
+    const stdout = createBufferedStream();
+
+    await runSpikeTui({
+      argv: [
+        "--no-config",
+        "--self-test",
+        "--words",
+        "5",
+        "--color-mode",
+        "none",
+      ],
+      stdin: { isTTY: false } as NodeJS.ReadStream,
+      stdout,
+      stderr: createBufferedStream(),
+      now: () => 0,
+    });
+
+    expect(stdout.output()).toContain("Monkeytype TUI");
+    expect(stdout.output()).not.toContain("\x1b[");
+  });
+
   it("quits interactive app with q and pauses stdin", async () => {
     const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
     const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];

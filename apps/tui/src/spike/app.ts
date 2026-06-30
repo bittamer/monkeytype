@@ -149,6 +149,7 @@ export async function runSpikeTui(options: SpikeTuiOptions): Promise<void> {
             color: colorMode !== "none",
             colorMode,
             theme,
+            screenControls: options.stdout.isTTY === true,
             compact: config.compactMode,
             maxWordRows: config.maxWordRows,
             showCommandHints: config.showCommandHints,
