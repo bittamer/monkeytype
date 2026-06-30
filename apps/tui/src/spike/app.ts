@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import readline from "node:readline";
 import {
   AssetValidationError,
@@ -40,8 +41,10 @@ import {
   createAppState,
   dispatchTerminalEvent,
   refreshAppStats,
+  refreshHistory,
   tickAppState,
   type TuiAppState,
+  type TuiHistoryStore,
   type TuiStatsSnapshot,
 } from "../state/app-state.js";
 import { renderResultChart } from "../screens/result-chart.js";
@@ -221,6 +224,7 @@ async function runInteractive(
         resultStore: resultStore ?? undefined,
       }),
     loadStats: () => loadStatsSnapshot(resultStore, dataPaths.databasePath),
+    historyStore: createHistoryStore(resultStore, dataPaths.dataDir),
   });
   let savedResultId: string | null = null;
   let resultSavingDisabled = false;
@@ -254,6 +258,7 @@ async function runInteractive(
       });
       savedResultId = saved.id;
       refreshAppStats(state);
+      refreshHistory(state);
     } catch {
       resultSavingDisabled = true;
     }
@@ -422,6 +427,45 @@ function loadStatsSnapshot(
   } catch {
     return null;
   }
+}
+
+function createHistoryStore(
+  store: ResultStore | null,
+  dataDir: string,
+): TuiHistoryStore | undefined {
+  if (store === null) return undefined;
+  return {
+    search: (options) => ({
+      results: store.searchResults(options),
+      totalCount: store.countResults(options),
+    }),
+    getResult: (id) => store.getResult(id),
+    deleteResult: (id) => store.deleteResult(id),
+    exportResult: async (id) => {
+      const result = store.getResult(id);
+      if (result === null) return { ok: false, error: "result not found" };
+      const body = `${JSON.stringify(result, null, 2)}\n`;
+      const exportsDir = path.join(dataDir, "exports");
+      const exportPath = path.join(
+        exportsDir,
+        `result-${safeFilePart(id)}.json`,
+      );
+      try {
+        await mkdir(exportsDir, { recursive: true });
+        await writeFile(exportPath, body, "utf8");
+      } catch (error) {
+        return {
+          ok: false,
+          error: `export failed: ${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
+      return { ok: true, path: exportPath, bytes: Buffer.byteLength(body) };
+    },
+  };
+}
+
+function safeFilePart(value: string): string {
+  return value.replace(/[^a-zA-Z0-9._-]/gu, "_").slice(0, 80);
 }
 
 function renderOptions(

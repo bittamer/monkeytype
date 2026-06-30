@@ -3,6 +3,7 @@ import {
   type TypingEngineOptions,
   type TypingResult,
 } from "@monkeytype/typing-core";
+import type { SavedResult } from "@monkeytype/local-user-data";
 import { describe, expect, it } from "vitest";
 import { defaultTuiConfig, type TuiConfig } from "../config.js";
 import {
@@ -10,6 +11,7 @@ import {
   dispatchTerminalEvent,
   moveDashboardRecentCursor,
   tickAppState,
+  type TuiHistoryStore,
   type TuiStatsSnapshot,
 } from "../state/app-state.js";
 import { stripAnsi } from "../spike/ansi.js";
@@ -482,6 +484,158 @@ describe("TUI app state", () => {
     moveDashboardRecentCursor(state, -99, 2);
     expect(state.lists.dashboardRecent).toEqual({ cursor: 0, offset: 0 });
   });
+
+  it("browses, filters, opens, exports and deletes history results", async () => {
+    const first = savedResult("result-a", 70, ["Daily"]);
+    const second = savedResult("result-b", 82, ["Warmup"]);
+    const deleted: string[] = [];
+    const exports: string[] = [];
+    let rows = [first, second];
+    let lastSearch: unknown = null;
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      {
+        historyStore: {
+          search: (options) => {
+            lastSearch = options;
+            const tag = options.tags?.[0];
+            const filtered =
+              tag === undefined
+                ? rows
+                : rows.filter((saved) => saved.tags.includes(tag));
+            return { results: filtered, totalCount: filtered.length };
+          },
+          getResult: (id) => rows.find((saved) => saved.id === id) ?? null,
+          deleteResult: (id) => {
+            deleted.push(id);
+            rows = rows.filter((saved) => saved.id !== id);
+            return true;
+          },
+          exportResult: async (id) => {
+            exports.push(id);
+            return { ok: true, path: `/tmp/${id}.json`, bytes: 42 };
+          },
+        },
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "h", now: 0 });
+    expect(state.screen).toBe("history");
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("History  2 results");
+
+    await dispatchTerminalEvent(state, { type: "move", delta: 1, now: 1 });
+    expect(state.history.list.cursor).toBe(1);
+    await dispatchTerminalEvent(state, { type: "insert", text: "e", now: 2 });
+    expect(exports).toEqual(["result-b"]);
+    expect(state.history.status).toContain("/tmp/result-b.json");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "/", now: 3 });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "tag:Daily min:70 sort:wpmDesc",
+      now: 4,
+    });
+    await dispatchTerminalEvent(state, { type: "submit", now: 5 });
+    expect(lastSearch).toMatchObject({
+      tags: ["Daily"],
+      minWpm: 70,
+      sort: "wpmDesc",
+    });
+    expect(state.history.results.map((saved) => saved.id)).toEqual([
+      "result-a",
+    ]);
+
+    await dispatchTerminalEvent(state, { type: "submit", now: 6 });
+    expect(state.screen).toBe("resultDetail");
+    expect(state.history.detail?.id).toBe("result-a");
+    expect(
+      stripAnsi(renderApp(state, { columns: 30, color: false }))
+        .split("\n")
+        .every((line) => cellWidth(line) <= 30),
+    ).toBe(true);
+
+    await dispatchTerminalEvent(state, { type: "quit", now: 7 });
+    expect(state.screen).toBe("history");
+    await dispatchTerminalEvent(state, { type: "insert", text: "d", now: 8 });
+    expect(state.history.pendingDeleteId).toBe("result-a");
+    await dispatchTerminalEvent(state, { type: "move", delta: 1, now: 8 });
+    expect(state.history.list.cursor).toBe(0);
+    await dispatchTerminalEvent(state, { type: "submit", now: 8 });
+    expect(state.screen).toBe("history");
+    await dispatchTerminalEvent(state, { type: "quit", now: 9 });
+    expect(state.history.pendingDeleteId).toBeNull();
+    expect(state.history.status).toBe("delete cancelled");
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "d", now: 10 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "y", now: 11 });
+    expect(deleted).toEqual(["result-a"]);
+    expect(state.history.results).toEqual([]);
+  });
+
+  it("does not show stale result details for deleted rows", async () => {
+    const selected = savedResult("gone", 70, []);
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      {
+        historyStore: {
+          search: () => ({ results: [selected], totalCount: 1 }),
+          getResult: () => null,
+          deleteResult: () => false,
+          exportResult: async () => ({ ok: false, error: "missing" }),
+        },
+      },
+    );
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "h", now: 0 });
+    await dispatchTerminalEvent(state, { type: "submit", now: 1 });
+
+    expect(state.screen).toBe("resultDetail");
+    expect(state.history.detail).toBeNull();
+    expect(state.history.status).toBe("result not found");
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("No result selected.");
+  });
+
+  it("keeps q printable in history filter mode but quits history otherwise", async () => {
+    const state = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      { historyStore: historyStore([savedResult("result-a", 70, [])]) },
+    );
+
+    await dispatchTerminalEvent(state, { type: "insert", text: "h", now: 0 });
+    await dispatchTerminalEvent(state, { type: "insert", text: "/", now: 1 });
+    expect(state.history.inputMode).toBe("filter");
+    expect(
+      await dispatchTerminalEvent(state, { type: "insert", text: "q", now: 2 }),
+    ).toBe(false);
+    expect(state.history.filterText).toBe("q");
+
+    await dispatchTerminalEvent(state, { type: "quit", now: 3 });
+    expect(state.history.inputMode).toBe("none");
+    expect(state.history.filterText).toBe("");
+    expect(state.history.appliedFilterText).toBe("");
+    expect(
+      stripAnsi(renderApp(state, { columns: 80, color: false })),
+    ).toContain("filter all");
+    expect(
+      await dispatchTerminalEvent(state, { type: "insert", text: "q", now: 4 }),
+    ).toBe(true);
+  });
 });
 
 describe("TUI time rendering", () => {
@@ -801,6 +955,42 @@ function manyResultsStatsSnapshot(): TuiStatsSnapshot {
       },
       tags: index % 2 === 0 ? ["daily"] : [],
     })),
+  };
+}
+
+function historyStore(results: SavedResult[]): TuiHistoryStore {
+  return {
+    search: () => ({ results, totalCount: results.length }),
+    getResult: (id) => results.find((saved) => saved.id === id) ?? null,
+    deleteResult: (id) => {
+      const index = results.findIndex((saved) => saved.id === id);
+      if (index === -1) return false;
+      results.splice(index, 1);
+      return true;
+    },
+    exportResult: async (id) => ({
+      ok: true,
+      path: `/tmp/${id}.json`,
+      bytes: 1,
+    }),
+  };
+}
+
+function savedResult(id: string, wpm: number, tags: string[]): SavedResult {
+  return {
+    id,
+    createdAt: "2026-06-23T00:00:00.000Z",
+    result: {
+      ...result(),
+      wpm,
+      rawWpm: wpm + 2,
+    },
+    isPb: wpm >= 80,
+    terminal: "xterm",
+    terminalColumns: 80,
+    terminalRows: 24,
+    tags,
+    xp: Math.round(wpm),
   };
 }
 

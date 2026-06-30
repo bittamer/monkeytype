@@ -654,6 +654,34 @@ describe("TUI asset options", () => {
     expect(stderr.output()).toBe("");
   });
 
+  it("opens interactive history and quits with q", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
+    const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
+    process.env["MONKEYTYPE_TUI_DATA_DIR"] = dataDir;
+    const stdin = createInteractiveInput("hq");
+    const stdout = createInteractiveOutput();
+    const stderr = createBufferedStream();
+
+    try {
+      await runSpikeTui({
+        argv: ["--no-config", "--color-mode", "none"],
+        stdin,
+        stdout,
+        stderr,
+        now: () => 0,
+      });
+    } finally {
+      if (oldDataDir === undefined) {
+        delete process.env["MONKEYTYPE_TUI_DATA_DIR"];
+      } else {
+        process.env["MONKEYTYPE_TUI_DATA_DIR"] = oldDataDir;
+      }
+    }
+
+    expect(stdout.output()).toContain("History  0 results");
+    expect(stderr.output()).toBe("");
+  });
+
   it("renders filtered local history and result detail", async () => {
     const dataDir = await mkdtemp(path.join(tmpdir(), "monkeytype-tui-data-"));
     const oldDataDir = process.env["MONKEYTYPE_TUI_DATA_DIR"];
@@ -975,7 +1003,9 @@ function createInteractiveInput(sequence: string): InteractiveInput {
   stream.resume = (): InteractiveInput => {
     resume();
     setImmediate(() => {
-      stream.emit("keypress", sequence, { name: sequence });
+      for (const key of Array.from(sequence)) {
+        stream.emit("keypress", key, { name: key });
+      }
     });
     return stream;
   };

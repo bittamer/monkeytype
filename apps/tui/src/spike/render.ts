@@ -2,6 +2,10 @@ import type { EngineSnapshot } from "@monkeytype/typing-core";
 import { renderCommandPaletteScreen } from "../screens/command-palette.js";
 import { renderDashboardScreen } from "../screens/dashboard.js";
 import { renderHelpScreen } from "../screens/help.js";
+import {
+  renderHistoryScreen,
+  renderResultDetailScreen,
+} from "../screens/history.js";
 import { renderResultScreen } from "../screens/result.js";
 import { renderSettingsScreen } from "../screens/settings.js";
 import { renderStatsScreen } from "../screens/stats.js";
@@ -41,6 +45,10 @@ export function renderApp(state: TuiAppState, options: RenderOptions): string {
         state.config,
         options,
       );
+    case "history":
+      return renderHistoryScreen(state.history, options);
+    case "resultDetail":
+      return renderResultDetailScreen(state.history, options);
     case "settings":
       return renderSettingsScreen(state.config, options);
     case "help":
