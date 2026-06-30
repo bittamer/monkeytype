@@ -10,6 +10,7 @@ import {
   openSqliteDatabase,
   personalBestKey,
   resolveTuiDataPaths,
+  ResultStore,
 } from "../src/index.js";
 
 describe("local user data paths", () => {
@@ -295,6 +296,290 @@ describe("result store", () => {
     });
     expect(store.listXpEvents()).toHaveLength(2);
     expect(second.xp).toBe(25);
+
+    store.close();
+  });
+
+  it("searches results with rich filters, sorting, offsets and aggregates", async () => {
+    const store = await openResultStore({
+      databasePath: await tempDb(),
+      now: fixedDates(),
+      id: sequenceIds(),
+    });
+
+    store.saveResult(
+      result({
+        wpm: 60,
+        rawWpm: 64,
+        accuracy: 95,
+        durationSeconds: 10,
+        charTotal: 100,
+      }),
+      { tags: ["daily"] },
+    );
+    store.saveResult(
+      result({
+        mode: "quote",
+        mode2: 1,
+        wpm: 80,
+        rawWpm: 84,
+        accuracy: 97,
+        punctuation: true,
+        durationSeconds: 20,
+        charTotal: 200,
+      }),
+      { tags: ["quote", "daily"] },
+    );
+    store.saveResult(
+      result({
+        mode: "time",
+        mode2: 30,
+        language: "spanish",
+        wpm: 90,
+        rawWpm: 96,
+        accuracy: 99,
+        numbers: true,
+        difficulty: "expert",
+        stopOnError: "word",
+        durationSeconds: 30,
+        charTotal: 300,
+      }),
+      { tags: ["warmup"] },
+    );
+    store.saveResult(
+      result({
+        wpm: 70,
+        rawWpm: 72,
+        accuracy: 91,
+        durationSeconds: 40,
+        charTotal: 400,
+      }),
+      { tags: ["daily", "warmup"] },
+    );
+
+    expect(
+      store.searchResults({ mode: "quote" }).map((saved) => saved.id),
+    ).toEqual(["result-2"]);
+    expect(
+      store
+        .searchResults({ mode: "time", mode2: 30, language: "spanish" })
+        .map((saved) => saved.id),
+    ).toEqual(["result-3"]);
+    expect(store.countResults({ tags: ["daily", "warmup"] })).toBe(1);
+    expect(
+      store.countResults({ tags: ["quote", "warmup"], tagMatch: "any" }),
+    ).toBe(3);
+    expect(
+      store
+        .searchResults({
+          minWpm: 70,
+          maxWpm: 90,
+          minAccuracy: 95,
+          maxAccuracy: 99,
+          dateFrom: "2026-06-23",
+          dateTo: "2026-06-23",
+          sort: "wpmAsc",
+        })
+        .map((saved) => saved.result.wpm),
+    ).toEqual([80, 90]);
+    expect(
+      store
+        .searchResults({
+          punctuation: true,
+          sort: "oldest",
+        })
+        .map((saved) => saved.id),
+    ).toEqual(["result-2"]);
+    expect(
+      store
+        .searchResults({
+          numbers: true,
+          difficulty: "expert",
+          stopOnError: "word",
+        })
+        .map((saved) => saved.id),
+    ).toEqual(["result-3"]);
+    expect(
+      store
+        .searchResults({ sort: "wpmDesc", limit: 2, offset: 1 })
+        .map((saved) => saved.result.wpm),
+    ).toEqual([80, 70]);
+
+    expect(store.getAggregateStats()).toMatchObject({
+      count: 4,
+      averageWpm: 75,
+      medianWpm: 75,
+      p95Wpm: 88.5,
+      bestWpm: 90,
+      averageRawWpm: 79,
+      averageAccuracy: 95.5,
+      medianAccuracy: 96,
+      totalSeconds: 100,
+      totalChars: 1000,
+    });
+    expect(store.getAggregateStats({ tag: "missing" })).toMatchObject({
+      count: 0,
+      averageWpm: 0,
+      medianWpm: 0,
+      p95Wpm: 0,
+      bestWpm: 0,
+    });
+    expect(
+      store.getWpmHistory({ tag: "daily" }).map((point) => point.wpm),
+    ).toEqual([60, 80, 70]);
+    expect(store.getWpmDistribution({}, 20)).toEqual([
+      { label: "60-79", min: 60, max: 80, count: 2 },
+      { label: "80-99", min: 80, max: 100, count: 2 },
+    ]);
+    expect(store.getTagSummaries()).toMatchObject([
+      {
+        name: "daily",
+        resultCount: 3,
+        averageWpm: 70,
+        bestWpm: 80,
+        averageAccuracy: 94.33333333333333,
+      },
+      {
+        name: "warmup",
+        resultCount: 2,
+        averageWpm: 80,
+        bestWpm: 90,
+      },
+      {
+        name: "quote",
+        resultCount: 1,
+        averageWpm: 80,
+      },
+    ]);
+
+    store.close();
+  });
+
+  it("renames tags, deletes tags, deletes results and rebuilds derived stats", async () => {
+    const store = await openResultStore({
+      databasePath: await tempDb(),
+      now: dates([
+        new Date(Date.UTC(2026, 5, 20, 12)),
+        new Date(Date.UTC(2026, 5, 21, 12)),
+        new Date(Date.UTC(2026, 5, 23, 12)),
+      ]),
+      id: sequenceIds(),
+    });
+
+    store.saveResult(result({ wpm: 70, durationSeconds: 10 }), {
+      tags: ["daily"],
+      practiceWords: ["alpha"],
+      eventLog: [{ type: "inputAccepted", at: 100, text: "a" }],
+    });
+    store.saveResult(result({ wpm: 100, durationSeconds: 20 }), {
+      tags: ["daily", "best"],
+      practiceWords: ["beta"],
+    });
+    store.saveResult(result({ wpm: 90, durationSeconds: 30 }), {
+      tags: ["best"],
+      practiceWords: ["gamma"],
+    });
+
+    store.renameTag("daily", "practice");
+    expect(store.listResults({ tag: "practice" })).toHaveLength(2);
+    expect(store.listResults({ tag: "daily" })).toEqual([]);
+    store.deleteTag("practice");
+    expect(store.listResults({ tag: "practice" })).toEqual([]);
+    expect(store.listResults({ tag: "best" })).toHaveLength(2);
+
+    expect(store.deleteResult("missing")).toBe(false);
+    expect(store.deleteResult("result-2")).toBe(true);
+    expect(store.getResult("result-2")).toBeNull();
+    expect(store.listPersonalBests()[0]).toMatchObject({
+      resultId: "result-3",
+      wpm: 90,
+    });
+    expect(store.getLocalStats()).toMatchObject({
+      totalTests: 2,
+      totalSeconds: 40,
+      currentStreak: 1,
+      bestStreak: 1,
+      lastActivityDay: "2026-06-23",
+    });
+    expect(store.listActivityDays()).toMatchObject([
+      { day: "2026-06-23", testCount: 1, seconds: 30 },
+      { day: "2026-06-20", testCount: 1, seconds: 10 },
+    ]);
+    expect(store.getReplayEvents("result-1")).toEqual([
+      { type: "inputAccepted", at: 100, text: "a" },
+    ]);
+    expect(store.getWeakWords()).toEqual([
+      { word: "alpha", misses: 1 },
+      { word: "gamma", misses: 1 },
+    ]);
+
+    store.close();
+  });
+
+  it("rebuilds derived stats when remaining legacy results omit funboxes", async () => {
+    const databasePath = await tempDb();
+    const db = await openSqliteDatabase(databasePath);
+    const store = new ResultStore(db, {
+      now: fixedDates(),
+      id: sequenceIds(),
+    });
+
+    store.saveResult(result({ wpm: 70 }));
+    store.saveResult(result({ wpm: 90 }));
+    const legacy = result({ wpm: 80 });
+    delete (legacy as Partial<TypingResult>).funboxes;
+    db.prepare("UPDATE results SET result_json = ? WHERE id = ?").run(
+      JSON.stringify(legacy),
+      "result-1",
+    );
+
+    expect(store.deleteResult("result-2")).toBe(true);
+    expect(store.listPersonalBests()[0]).toMatchObject({
+      resultId: "result-1",
+      wpm: 80,
+    });
+
+    store.close();
+  });
+
+  it("exports filtered results as stable JSON and escaped CSV", async () => {
+    const store = await openResultStore({
+      databasePath: await tempDb(),
+      now: fixedDates(),
+      id: sequenceIds(),
+    });
+
+    store.saveResult(
+      result({
+        wpm: 80,
+        funboxes: ["comma,box", 'quote"box'],
+      }),
+      {
+        terminal: 'term,"one"',
+        tags: ["daily", "needs,escape"],
+      },
+    );
+    store.saveResult(result({ wpm: 90 }), { tags: ["other"] });
+
+    const exportedJson = JSON.parse(store.exportResults({ tag: "daily" }));
+    expect(exportedJson).toEqual([
+      expect.objectContaining({
+        id: "result-1",
+        wpm: 80,
+        keyConsistency: null,
+        tags: ["daily", "needs,escape"],
+        terminal: 'term,"one"',
+      }),
+    ]);
+    expect(exportedJson[0]).not.toHaveProperty("chartData");
+
+    const exportedCsv = store.exportResults({ tag: "daily" }, "csv");
+    expect(exportedCsv).toContain(
+      "id,createdAt,mode,mode2,language,wpm,rawWpm,accuracy,consistency,keyConsistency",
+    );
+    expect(exportedCsv).toContain('"comma,box quote""box"');
+    expect(exportedCsv).toContain('"daily needs,escape"');
+    expect(exportedCsv).toContain('"term,""one"""');
 
     store.close();
   });

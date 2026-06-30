@@ -33,13 +33,42 @@ export type SavedResult = {
 
 export type ResultListOptions = {
   limit?: number;
+  offset?: number;
   mode?: TypingResult["mode"];
+  mode2?: number;
   language?: string;
   tag?: string;
   tags?: string[];
+  tagMatch?: "all" | "any";
   pbOnly?: boolean;
   minWpm?: number;
+  maxWpm?: number;
+  minAccuracy?: number;
+  maxAccuracy?: number;
+  dateFrom?: string;
+  dateTo?: string;
+  punctuation?: boolean;
+  numbers?: boolean;
+  difficulty?: TypingResult["difficulty"];
+  stopOnError?: TypingResult["stopOnError"];
+  sort?: ResultSort;
 };
+
+export type ResultFilter = Omit<ResultListOptions, "limit" | "offset" | "sort">;
+
+export type ResultSearchOptions = ResultFilter & {
+  limit?: number;
+  offset?: number;
+  sort?: ResultSort;
+};
+
+export type ResultSort =
+  | "newest"
+  | "oldest"
+  | "wpmDesc"
+  | "wpmAsc"
+  | "accuracyDesc"
+  | "durationDesc";
 
 export type PersonalBest = {
   pbKey: string;
@@ -95,6 +124,38 @@ export type WpmHistoryPoint = {
   rawWpm: number;
 };
 
+export type AggregateStats = {
+  count: number;
+  averageWpm: number;
+  medianWpm: number;
+  p95Wpm: number;
+  bestWpm: number;
+  averageRawWpm: number;
+  averageAccuracy: number;
+  medianAccuracy: number;
+  averageConsistency: number;
+  totalSeconds: number;
+  totalChars: number;
+};
+
+export type WpmDistributionBucket = {
+  label: string;
+  min: number;
+  max: number;
+  count: number;
+};
+
+export type TagSummary = {
+  name: string;
+  resultCount: number;
+  averageWpm: number;
+  bestWpm: number;
+  averageAccuracy: number;
+  lastUsedAt: string | null;
+};
+
+export type ResultExportFormat = "csv" | "json";
+
 export type XpEvent = {
   resultId: string;
   xp: number;
@@ -119,6 +180,7 @@ export class ResultStore {
     this.db = db;
     this.now = options.now ?? (() => new Date());
     this.id = options.id ?? randomUUID;
+    this.db.exec("PRAGMA foreign_keys = ON");
     migrate(db);
   }
 
@@ -172,72 +234,39 @@ export class ResultStore {
   }
 
   public listResults(options: ResultListOptions = {}): SavedResult[] {
+    return this.searchResults(options);
+  }
+
+  public searchResults(options: ResultSearchOptions = {}): SavedResult[] {
     const limit = Math.min(Math.max(options.limit ?? 20, 1), 500);
-    const conditions: string[] = [];
-    const params: (number | string)[] = [];
-    if (options.mode !== undefined) {
-      conditions.push("mode = ?");
-      params.push(options.mode);
-    }
-    if (options.language !== undefined) {
-      conditions.push("language = ?");
-      params.push(options.language);
-    }
-    const tags = normalizeTags([
-      ...(options.tag === undefined ? [] : [options.tag]),
-      ...(options.tags ?? []),
-    ]);
-    for (const tag of tags) {
-      conditions.push(`
-        EXISTS (
-          SELECT 1 FROM result_tags
-          WHERE result_tags.result_id = results.id
-            AND result_tags.tag = ?
-        )
-      `);
-      params.push(tag);
-    }
-    if (options.pbOnly === true) {
-      conditions.push(`
-        EXISTS (
-          SELECT 1 FROM personal_bests
-          WHERE personal_bests.result_id = results.id
-        )
-      `);
-    }
-    if (options.minWpm !== undefined) {
-      conditions.push("wpm >= ?");
-      params.push(options.minWpm);
-    }
-    const where =
-      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    const offset = Math.max(Math.floor(options.offset ?? 0), 0);
+    const filter = resultFilterSql(options);
     const rows = this.db
       .prepare(
         `
-          SELECT results.*,
-            EXISTS (
-              SELECT 1 FROM personal_bests
-              WHERE personal_bests.result_id = results.id
-            ) AS is_pb,
-            (
-              SELECT group_concat(tag, char(31))
-              FROM result_tags
-              WHERE result_tags.result_id = results.id
-            ) AS tags_joined,
-            (
-              SELECT xp
-              FROM xp_events
-              WHERE xp_events.result_id = results.id
-              LIMIT 1
-            ) AS xp
+          ${savedResultSelectSql()}
           FROM results
-          ${where}
-          ORDER BY created_at DESC, id DESC
-          LIMIT ?
+          ${filter.where}
+          ORDER BY ${resultSortSql(options.sort ?? "newest")}
+          LIMIT ? OFFSET ?
         `,
       )
-      .all(...params, limit);
+      .all(...filter.params, limit, offset);
     return rows.map((row) => rowToSavedResult(row));
+  }
+
+  public countResults(filter: ResultFilter = {}): number {
+    const sql = resultFilterSql(filter);
+    const row = this.db
+      .prepare(
+        `
+          SELECT count(*) AS result_count
+          FROM results
+          ${sql.where}
+        `,
+      )
+      .get(...sql.params) as Record<string, unknown>;
+    return assertNumber(row["result_count"]);
   }
 
   public getResult(id: string): SavedResult | null {
@@ -510,16 +539,172 @@ export class ResultStore {
   }
 
   public listWpmHistory(): WpmHistoryPoint[] {
+    return this.getWpmHistory();
+  }
+
+  public getWpmHistory(filter: ResultFilter = {}): WpmHistoryPoint[] {
+    const sql = resultFilterSql(filter);
     return this.db
       .prepare(
         `
           SELECT id, created_at, wpm, raw_wpm
           FROM results
+          ${sql.where}
           ORDER BY created_at ASC, id ASC
         `,
       )
-      .all()
+      .all(...sql.params)
       .map((row) => rowToWpmHistoryPoint(row));
+  }
+
+  public getAggregateStats(filter: ResultFilter = {}): AggregateStats {
+    const sql = resultFilterSql(filter);
+    const rows = this.db
+      .prepare(
+        `
+          SELECT
+            wpm,
+            raw_wpm,
+            accuracy,
+            consistency,
+            duration_seconds,
+            char_total
+          FROM results
+          ${sql.where}
+          ORDER BY created_at ASC, id ASC
+        `,
+      )
+      .all(...sql.params)
+      .map((row) => row as Record<string, unknown>);
+    const wpms = rows.map((row) => assertNumber(row["wpm"]));
+    const accuracies = rows.map((row) => assertNumber(row["accuracy"]));
+    return {
+      count: rows.length,
+      averageWpm: average(wpms),
+      medianWpm: percentile(wpms, 0.5),
+      p95Wpm: percentile(wpms, 0.95),
+      bestWpm: wpms.length === 0 ? 0 : Math.max(...wpms),
+      averageRawWpm: average(rows.map((row) => assertNumber(row["raw_wpm"]))),
+      averageAccuracy: average(accuracies),
+      medianAccuracy: percentile(accuracies, 0.5),
+      averageConsistency: average(
+        rows.map((row) => assertNumber(row["consistency"])),
+      ),
+      totalSeconds: rows.reduce(
+        (total, row) => total + assertNumber(row["duration_seconds"]),
+        0,
+      ),
+      totalChars: rows.reduce(
+        (total, row) => total + assertNumber(row["char_total"]),
+        0,
+      ),
+    };
+  }
+
+  public getWpmDistribution(
+    filter: ResultFilter = {},
+    bucketSize = 10,
+  ): WpmDistributionBucket[] {
+    const normalizedBucketSize = Math.max(Math.floor(bucketSize), 1);
+    const values = this.getWpmHistory(filter).map((point) => point.wpm);
+    if (values.length === 0) return [];
+    const minBucket =
+      Math.floor(Math.min(...values) / normalizedBucketSize) *
+      normalizedBucketSize;
+    const maxBucket =
+      Math.floor(Math.max(...values) / normalizedBucketSize) *
+      normalizedBucketSize;
+    const buckets: WpmDistributionBucket[] = [];
+    for (
+      let start = minBucket;
+      start <= maxBucket;
+      start += normalizedBucketSize
+    ) {
+      const end = start + normalizedBucketSize;
+      buckets.push({
+        label: `${start}-${end - 1}`,
+        min: start,
+        max: end,
+        count: values.filter((value) => value >= start && value < end).length,
+      });
+    }
+    return buckets;
+  }
+
+  public getTagSummaries(): TagSummary[] {
+    return this.db
+      .prepare(
+        `
+          SELECT
+            result_tags.tag AS tag,
+            count(*) AS result_count,
+            avg(results.wpm) AS average_wpm,
+            max(results.wpm) AS best_wpm,
+            avg(results.accuracy) AS average_accuracy,
+            max(results.created_at) AS last_used_at
+          FROM result_tags
+          JOIN results ON results.id = result_tags.result_id
+          GROUP BY result_tags.tag
+          ORDER BY result_count DESC, tag ASC
+        `,
+      )
+      .all()
+      .map((row) => rowToTagSummary(row));
+  }
+
+  public renameTag(oldName: string, newName: string): void {
+    const [oldTag] = normalizeTags([oldName]);
+    const [newTag] = normalizeTags([newName]);
+    if (oldTag === undefined || newTag === undefined) return;
+    if (oldTag === newTag) return;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db
+        .prepare(
+          `
+            INSERT OR IGNORE INTO result_tags(result_id, tag)
+            SELECT result_id, ? FROM result_tags WHERE tag = ?
+          `,
+        )
+        .run(newTag, oldTag);
+      this.db.prepare("DELETE FROM result_tags WHERE tag = ?").run(oldTag);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  public deleteTag(name: string): void {
+    const [tag] = normalizeTags([name]);
+    if (tag === undefined) return;
+    this.db.prepare("DELETE FROM result_tags WHERE tag = ?").run(tag);
+  }
+
+  public deleteResult(resultId: string): boolean {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const deleted = this.db
+        .prepare("DELETE FROM results WHERE id = ?")
+        .run(resultId);
+      if (deleted.changes > 0) {
+        rebuildDerivedResultState(this.db);
+      }
+      this.db.exec("COMMIT");
+      return deleted.changes > 0;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  public exportResults(
+    filter: ResultFilter = {},
+    format: ResultExportFormat = "json",
+  ): string {
+    const results = selectSavedResults(this.db, filter, "oldest");
+    if (format === "csv") return exportResultsCsv(results);
+    return `${JSON.stringify(results.map(savedResultToExport), null, 2)}\n`;
   }
 
   public getReplayEvents(resultId: string): unknown[] {
@@ -598,6 +783,234 @@ export function personalBestKey(result: TypingResult): string {
       ? [...result.funboxes].sort().join("+")
       : "no-funbox",
   ].join(":");
+}
+
+type QueryParam = number | string;
+
+function savedResultSelectSql(): string {
+  return `
+    SELECT results.*,
+      EXISTS (
+        SELECT 1 FROM personal_bests
+        WHERE personal_bests.result_id = results.id
+      ) AS is_pb,
+      (
+        SELECT group_concat(ordered_tags.tag, char(31))
+        FROM (
+          SELECT tag
+          FROM result_tags
+          WHERE result_tags.result_id = results.id
+          ORDER BY tag ASC
+        ) AS ordered_tags
+      ) AS tags_joined,
+      (
+        SELECT xp
+        FROM xp_events
+        WHERE xp_events.result_id = results.id
+        LIMIT 1
+      ) AS xp
+  `;
+}
+
+function selectSavedResults(
+  db: DatabaseSync,
+  filter: ResultFilter,
+  sort: ResultSort,
+): SavedResult[] {
+  const sql = resultFilterSql(filter);
+  return db
+    .prepare(
+      `
+        ${savedResultSelectSql()}
+        FROM results
+        ${sql.where}
+        ORDER BY ${resultSortSql(sort)}
+      `,
+    )
+    .all(...sql.params)
+    .map((row) => rowToSavedResult(row));
+}
+
+function resultFilterSql(filter: ResultFilter): {
+  where: string;
+  params: QueryParam[];
+} {
+  const conditions: string[] = [];
+  const params: QueryParam[] = [];
+  if (filter.mode !== undefined) {
+    conditions.push("mode = ?");
+    params.push(filter.mode);
+  }
+  if (filter.mode2 !== undefined) {
+    conditions.push("mode2 = ?");
+    params.push(filter.mode2);
+  }
+  if (filter.language !== undefined) {
+    conditions.push("language = ?");
+    params.push(filter.language);
+  }
+  const tags = normalizeTags([
+    ...(filter.tag === undefined ? [] : [filter.tag]),
+    ...(filter.tags ?? []),
+  ]);
+  if (tags.length > 0) {
+    if (filter.tagMatch === "any") {
+      conditions.push(`
+        EXISTS (
+          SELECT 1 FROM result_tags
+          WHERE result_tags.result_id = results.id
+            AND result_tags.tag IN (${placeholders(tags.length)})
+        )
+      `);
+      params.push(...tags);
+    } else {
+      for (const tag of tags) {
+        conditions.push(`
+          EXISTS (
+            SELECT 1 FROM result_tags
+            WHERE result_tags.result_id = results.id
+              AND result_tags.tag = ?
+          )
+        `);
+        params.push(tag);
+      }
+    }
+  }
+  if (filter.pbOnly === true) {
+    conditions.push(`
+      EXISTS (
+        SELECT 1 FROM personal_bests
+        WHERE personal_bests.result_id = results.id
+      )
+    `);
+  }
+  if (filter.minWpm !== undefined) {
+    conditions.push("wpm >= ?");
+    params.push(filter.minWpm);
+  }
+  if (filter.maxWpm !== undefined) {
+    conditions.push("wpm <= ?");
+    params.push(filter.maxWpm);
+  }
+  if (filter.minAccuracy !== undefined) {
+    conditions.push("accuracy >= ?");
+    params.push(filter.minAccuracy);
+  }
+  if (filter.maxAccuracy !== undefined) {
+    conditions.push("accuracy <= ?");
+    params.push(filter.maxAccuracy);
+  }
+  if (filter.dateFrom !== undefined) {
+    conditions.push("created_at >= ?");
+    params.push(startDateFilter(filter.dateFrom));
+  }
+  if (filter.dateTo !== undefined) {
+    conditions.push("created_at <= ?");
+    params.push(endDateFilter(filter.dateTo));
+  }
+  if (filter.punctuation !== undefined) {
+    conditions.push("punctuation = ?");
+    params.push(filter.punctuation ? 1 : 0);
+  }
+  if (filter.numbers !== undefined) {
+    conditions.push("numbers = ?");
+    params.push(filter.numbers ? 1 : 0);
+  }
+  if (filter.difficulty !== undefined) {
+    conditions.push("difficulty = ?");
+    params.push(filter.difficulty);
+  }
+  if (filter.stopOnError !== undefined) {
+    conditions.push("stop_on_error = ?");
+    params.push(filter.stopOnError);
+  }
+  return {
+    where: conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "",
+    params,
+  };
+}
+
+function placeholders(count: number): string {
+  return Array.from({ length: count }, () => "?").join(", ");
+}
+
+function resultSortSql(sort: ResultSort): string {
+  switch (sort) {
+    case "oldest":
+      return "created_at ASC, id ASC";
+    case "wpmDesc":
+      return "wpm DESC, accuracy DESC, created_at DESC, id DESC";
+    case "wpmAsc":
+      return "wpm ASC, accuracy DESC, created_at DESC, id DESC";
+    case "accuracyDesc":
+      return "accuracy DESC, wpm DESC, created_at DESC, id DESC";
+    case "durationDesc":
+      return "duration_seconds DESC, created_at DESC, id DESC";
+    case "newest":
+      return "created_at DESC, id DESC";
+    default:
+      return "created_at DESC, id DESC";
+  }
+}
+
+function startDateFilter(value: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/u.test(value) ? `${value}T00:00:00.000Z` : value;
+}
+
+function endDateFilter(value: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/u.test(value) ? `${value}T23:59:59.999Z` : value;
+}
+
+function average(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  return values.reduce((total, value) => total + value, 0) / values.length;
+}
+
+function percentile(
+  values: readonly number[],
+  percentileValue: number,
+): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((left, right) => left - right);
+  const clamped = Math.min(Math.max(percentileValue, 0), 1);
+  const index = (sorted.length - 1) * clamped;
+  const lower = Math.floor(index);
+  const upper = Math.ceil(index);
+  if (lower === upper) return sorted[lower] as number;
+  const lowerValue = sorted[lower] as number;
+  const upperValue = sorted[upper] as number;
+  return lowerValue + (upperValue - lowerValue) * (index - lower);
+}
+
+function rebuildDerivedResultState(db: DatabaseSync): void {
+  db.prepare("DELETE FROM personal_bests").run();
+  db.prepare("DELETE FROM xp_events").run();
+  db.prepare("DELETE FROM activity_days").run();
+  db.prepare("DELETE FROM streak_state").run();
+  const rows = db
+    .prepare(
+      `
+        SELECT id, created_at, result_json
+        FROM results
+        ORDER BY created_at ASC, id ASC
+      `,
+    )
+    .all()
+    .map((row) => row as Record<string, unknown>);
+  for (const row of rows) {
+    const resultId = assertString(row["id"]);
+    const createdAt = assertString(row["created_at"]);
+    const result = JSON.parse(assertString(row["result_json"])) as TypingResult;
+    result.funboxes ??= [];
+    recordActivityAndXp(db, resultId, result, createdAt);
+    upsertPersonalBest(
+      db,
+      personalBestKey(result),
+      resultId,
+      result,
+      createdAt,
+    );
+  }
 }
 
 function migrate(db: DatabaseSync): void {
@@ -738,6 +1151,15 @@ function applyV1Schema(db: DatabaseSync): void {
       result_id TEXT PRIMARY KEY REFERENCES results(id) ON DELETE CASCADE,
       event_log_json TEXT NOT NULL
     );
+
+    CREATE INDEX IF NOT EXISTS results_wpm_idx
+      ON results(wpm DESC);
+    CREATE INDEX IF NOT EXISTS results_accuracy_idx
+      ON results(accuracy DESC);
+    CREATE INDEX IF NOT EXISTS results_language_mode_wpm_idx
+      ON results(language, mode, wpm DESC);
+    CREATE INDEX IF NOT EXISTS result_tags_tag_result_idx
+      ON result_tags(tag, result_id);
 
     INSERT OR IGNORE INTO schema_migrations(version, applied_at)
       VALUES (3, datetime('now'));
@@ -1119,6 +1541,18 @@ function rowToWpmHistoryPoint(row: unknown): WpmHistoryPoint {
   };
 }
 
+function rowToTagSummary(row: unknown): TagSummary {
+  const data = row as Record<string, unknown>;
+  return {
+    name: assertString(data["tag"]),
+    resultCount: assertNumber(data["result_count"]),
+    averageWpm: assertNumber(data["average_wpm"]),
+    bestWpm: assertNumber(data["best_wpm"]),
+    averageAccuracy: assertNumber(data["average_accuracy"]),
+    lastUsedAt: nullableString(data["last_used_at"]),
+  };
+}
+
 function rowToXpEvent(row: unknown): XpEvent {
   const data = row as Record<string, unknown>;
   return {
@@ -1132,6 +1566,99 @@ function rowToXpEvent(row: unknown): XpEvent {
 function tagsFromJoined(value: unknown): string[] {
   if (value === null || value === undefined) return [];
   return assertString(value).split("\u001f").filter(Boolean);
+}
+
+function savedResultToExport(saved: SavedResult): Record<string, unknown> {
+  const result = saved.result;
+  return {
+    id: saved.id,
+    createdAt: saved.createdAt,
+    mode: result.mode,
+    mode2: result.mode2,
+    language: result.language,
+    wpm: result.wpm,
+    rawWpm: result.rawWpm,
+    accuracy: result.accuracy,
+    consistency: result.consistency,
+    keyConsistency: result.keyConsistency,
+    durationSeconds: result.durationSeconds,
+    charsCorrect: result.charStats.correct,
+    charsIncorrect: result.charStats.incorrect,
+    charsExtra: result.charStats.extra,
+    charsMissed: result.charStats.missed,
+    charTotal: result.charTotal,
+    punctuation: result.punctuation,
+    numbers: result.numbers,
+    difficulty: result.difficulty,
+    blindMode: result.blindMode,
+    lazyMode: result.lazyMode,
+    stopOnError: result.stopOnError,
+    funboxes: result.funboxes,
+    tags: saved.tags,
+    isPb: saved.isPb,
+    xp: saved.xp,
+    terminal: saved.terminal,
+    terminalColumns: saved.terminalColumns,
+    terminalRows: saved.terminalRows,
+  };
+}
+
+function exportResultsCsv(results: SavedResult[]): string {
+  const headers = [
+    "id",
+    "createdAt",
+    "mode",
+    "mode2",
+    "language",
+    "wpm",
+    "rawWpm",
+    "accuracy",
+    "consistency",
+    "keyConsistency",
+    "durationSeconds",
+    "charsCorrect",
+    "charsIncorrect",
+    "charsExtra",
+    "charsMissed",
+    "charTotal",
+    "punctuation",
+    "numbers",
+    "difficulty",
+    "blindMode",
+    "lazyMode",
+    "stopOnError",
+    "funboxes",
+    "tags",
+    "isPb",
+    "xp",
+    "terminal",
+    "terminalColumns",
+    "terminalRows",
+  ];
+  const rows = results.map((saved) => {
+    const exported = savedResultToExport(saved);
+    return headers
+      .map((header) => csvCell(exportValue(exported[header])))
+      .join(",");
+  });
+  return `${[headers.join(","), ...rows].join("\n")}\n`;
+}
+
+function exportValue(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (Array.isArray(value)) return value.join(" ");
+  if (
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  ) {
+    return String(value);
+  }
+  return JSON.stringify(value);
+}
+
+function csvCell(value: string): string {
+  return /[",\n\r]/u.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
 }
 
 function normalizeTags(tags: string[]): string[] {
