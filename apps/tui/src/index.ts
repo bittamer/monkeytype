@@ -20,6 +20,7 @@ export * from "./settings-model.js";
 export * from "./state/app-state.js";
 export type * from "./state/contracts.js";
 export { createAppState } from "./state/create-state.js";
+export * from "./state/collections.js";
 export * from "./state/commands.js";
 export * from "./state/history-filter.js";
 export * from "./state/navigation.js";
