@@ -1,7 +1,7 @@
 import { extendConfig } from "@monkeytype/tsup-config";
 
 export default extendConfig(() => ({
-  entry: ["src/cli.ts", "src/index.ts"],
+  entry: ["src/cli.ts"],
   format: ["esm"],
   noExternal: [
     "@monkeytype/local-user-data",
