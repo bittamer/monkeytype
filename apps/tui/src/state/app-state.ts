@@ -3093,6 +3093,7 @@ async function practiceMissedWords(
     return;
   }
   const previousConfig = cloneTuiConfig(state.config);
+  const previousSeed = state.contentSeed;
   state.config.mode = "custom";
   state.config.practiceMissed = true;
   state.config.practiceResultId = result.id;
@@ -3102,6 +3103,7 @@ async function practiceMissedWords(
     state.previousScreen = "test";
   } catch (error) {
     state.config = previousConfig;
+    state.contentSeed = previousSeed;
     state.resultStatus =
       error instanceof Error
         ? error.message

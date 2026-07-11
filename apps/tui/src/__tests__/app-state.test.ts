@@ -683,6 +683,7 @@ describe("TUI app state", () => {
 
   it("keeps missed-word practice command failures inside app state", async () => {
     const saved = savedResult("result-a", 70, []);
+    let resolutionAttempts = 0;
     const state = createAppState(
       {
         words: ["one"],
@@ -692,10 +693,18 @@ describe("TUI app state", () => {
       {
         historyStore: historyStore([saved]),
         resolveEngineOptions: async () => {
-          throw new Error("No missed words available for practice");
+          resolutionAttempts += 1;
+          if (resolutionAttempts === 1) {
+            throw new Error("No missed words available for practice");
+          }
+          return {
+            words: ["missed"],
+            config: { mode: "custom", mode2: 1 },
+          };
         },
       },
     );
+    state.contentSeed = 7;
 
     await dispatchTerminalEvent(state, { type: "insert", text: "h", now: 0 });
     await dispatchTerminalEvent(state, { type: "openCommandPalette", now: 1 });
@@ -709,7 +718,22 @@ describe("TUI app state", () => {
       dispatchTerminalEvent(state, { type: "submit", now: 3 }),
     ).resolves.toBe(false);
     expect(state.config.practiceMissed).toBe(false);
+    expect(state.contentSeed).toBe(7);
     expect(state.resultStatus).toBe("No missed words available for practice");
+
+    await dispatchTerminalEvent(state, {
+      type: "openCommandPalette",
+      now: 4,
+    });
+    await dispatchTerminalEvent(state, {
+      type: "insert",
+      text: "practice missed",
+      now: 5,
+    });
+    await dispatchTerminalEvent(state, { type: "submit", now: 6 });
+
+    expect(state.contentSeed).toBe(8);
+    expect(state.screen).toBe("test");
   });
 
   it("runs direct result export, replay, history and delete actions", async () => {
