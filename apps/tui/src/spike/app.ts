@@ -47,17 +47,20 @@ import {
   refreshTags,
   tickAppState,
   type TuiAppState,
-  type TuiContentStore,
-  type TuiFavoriteQuoteSummary,
-  type TuiHistoryStore,
-  type TuiSessionStore,
-  type TuiStatsExporter,
-  type TuiTagStore,
-  type TuiStatsSnapshot,
 } from "../state/app-state.js";
 import { replayEventAt, replayLine } from "../replay.js";
-import { normalizeTagList } from "../tag-list.js";
 import { renderResultChart } from "../screens/result-chart.js";
+import {
+  createContentStore,
+  createHistoryStore,
+  createSessionStore,
+  createStatsExporter,
+  createTagStore,
+  loadStatsSnapshot,
+  mergeTags,
+  safeFilePart,
+  statsSummaryExport,
+} from "../runtime/local-adapters.js";
 import {
   ansi,
   resolveColorMode,
@@ -499,212 +502,6 @@ function installSignalHandlers(
     process.on(signal, handleSignal);
   }
   return remove;
-}
-
-function loadStatsSnapshot(
-  store: ResultStore | null,
-  storagePath: string,
-): TuiStatsSnapshot | null {
-  if (store === null) return null;
-  try {
-    return {
-      local: store.getLocalStats(),
-      aggregate: store.getAggregateStats(),
-      recentResults: store.listResults({ limit: 4 }),
-      historyResults: store.listStatsResults(),
-      personalBests: store.listPersonalBests(),
-      activityDays: store.listActivityDays(84),
-      weakWords: store.getWeakWords(10),
-      wpmHistory: store.listWpmHistory(),
-      wpmDistribution: store.getWpmDistribution({}, 10),
-      tagSummaries: store.getTagSummaries(),
-      storagePath,
-    };
-  } catch {
-    return null;
-  }
-}
-
-function createHistoryStore(
-  store: ResultStore | null,
-  dataDir: string,
-): TuiHistoryStore | undefined {
-  if (store === null) return undefined;
-  return {
-    search: (options) => ({
-      results: store.searchResults(options),
-      totalCount: store.countResults(options),
-    }),
-    getResult: (id) => store.getResult(id),
-    deleteResult: (id) => store.deleteResult(id),
-    getReplayEvents: (id) => store.getReplayEvents(id),
-    getPracticeWords: (id) => store.getPracticeWords(id),
-    exportResult: async (id) => {
-      const result = store.getResult(id);
-      if (result === null) return { ok: false, error: "result not found" };
-      const body = `${JSON.stringify(result, null, 2)}\n`;
-      const exportsDir = path.join(dataDir, "exports");
-      const exportPath = path.join(
-        exportsDir,
-        `result-${safeFilePart(id)}.json`,
-      );
-      try {
-        await mkdir(exportsDir, { recursive: true });
-        await writeFile(exportPath, body, "utf8");
-      } catch (error) {
-        return {
-          ok: false,
-          error: `export failed: ${error instanceof Error ? error.message : String(error)}`,
-        };
-      }
-      return { ok: true, path: exportPath, bytes: Buffer.byteLength(body) };
-    },
-    exportResults: async (filter, format = "json") => {
-      const body = store.exportResults(filter, format);
-      const exportsDir = path.join(dataDir, "exports");
-      const exportPath = path.join(
-        exportsDir,
-        `history-${safeFilePart(new Date().toISOString())}.${format}`,
-      );
-      try {
-        await mkdir(exportsDir, { recursive: true });
-        await writeFile(exportPath, body, "utf8");
-      } catch (error) {
-        return {
-          ok: false,
-          error: `export failed: ${error instanceof Error ? error.message : String(error)}`,
-        };
-      }
-      return { ok: true, path: exportPath, bytes: Buffer.byteLength(body) };
-    },
-  };
-}
-
-function createStatsExporter(
-  store: ResultStore | null,
-  dataDir: string,
-): TuiStatsExporter | undefined {
-  if (store === null) return undefined;
-  return async () => {
-    const body = `${JSON.stringify(statsSummaryExport(store), null, 2)}\n`;
-    const exportsDir = path.join(dataDir, "exports");
-    const exportPath = path.join(
-      exportsDir,
-      `stats-${safeFilePart(new Date().toISOString())}.json`,
-    );
-    try {
-      await mkdir(exportsDir, { recursive: true });
-      await writeFile(exportPath, body, "utf8");
-    } catch (error) {
-      return {
-        ok: false,
-        error: `export failed: ${error instanceof Error ? error.message : String(error)}`,
-      };
-    }
-    return { ok: true, path: exportPath, bytes: Buffer.byteLength(body) };
-  };
-}
-
-function statsSummaryExport(store: ResultStore): Record<string, unknown> {
-  return {
-    app: "monkeytype-tui",
-    schemaVersion: 1,
-    exportedAt: new Date().toISOString(),
-    local: store.getLocalStats(),
-    aggregate: store.getAggregateStats(),
-    personalBests: store.listPersonalBests(),
-    activityDays: store.listActivityDays(366),
-    weakWords: store.getWeakWords(50),
-    wpmHistory: store.listWpmHistory(),
-    wpmDistribution: store.getWpmDistribution({}, 10),
-    tagSummaries: store.getTagSummaries(),
-  };
-}
-
-function createTagStore(store: ResultStore | null): TuiTagStore | undefined {
-  if (store === null) return undefined;
-  return {
-    listSummaries: () => store.getTagSummaries(),
-    getResult: (id) => store.getResult(id),
-    setResultTags: (id, tags) => store.setResultTags(id, tags),
-    renameTag: (oldName, newName) => store.renameTag(oldName, newName),
-    deleteTag: (name) => store.deleteTag(name),
-  };
-}
-
-function createContentStore(
-  store: ResultStore | null,
-): TuiContentStore | undefined {
-  if (store === null) return undefined;
-  return {
-    listCustomTexts: (limit) => store.listCustomTexts(limit),
-    saveCustomText: (input) => store.saveCustomText(input),
-    getCustomText: (idOrName) => store.getCustomText(idOrName),
-    deleteCustomText: (idOrName) => store.deleteCustomText(idOrName),
-    listFavoriteQuotes: async (language) =>
-      await favoriteQuoteSummaries(store, language),
-    favoriteQuote: (language, quoteId) =>
-      store.favoriteQuote(language, quoteId),
-    unfavoriteQuote: (language, quoteId) =>
-      store.unfavoriteQuote(language, quoteId),
-    isFavoriteQuote: (language, quoteId) =>
-      store.isFavoriteQuote(language, quoteId),
-  };
-}
-
-async function favoriteQuoteSummaries(
-  store: ResultStore,
-  language?: string,
-): Promise<TuiFavoriteQuoteSummary[]> {
-  const favorites = store.listFavoriteQuotes(language);
-  const quoteAssets = new Map<string, QuoteAsset[] | null>();
-  await Promise.all(
-    [...new Set(favorites.map((favorite) => favorite.language))].map(
-      async (favoriteLanguage) => {
-        try {
-          quoteAssets.set(
-            favoriteLanguage,
-            (await loadQuotes(favoriteLanguage)).quotes,
-          );
-        } catch {
-          quoteAssets.set(favoriteLanguage, null);
-        }
-      },
-    ),
-  );
-  return favorites.map((favorite) => {
-    const quotes = quoteAssets.get(favorite.language) ?? null;
-    const quote =
-      quotes?.find((candidate) => candidate.id === favorite.quoteId) ?? null;
-    return {
-      ...favorite,
-      source: quote?.source ?? null,
-      length: quote?.length ?? null,
-      preview: quote?.text ?? null,
-      missing: quote === null,
-    };
-  });
-}
-
-function createSessionStore(
-  store: ResultStore | null,
-): TuiSessionStore | undefined {
-  if (store === null) return undefined;
-  return {
-    getActive: () => store.getActiveSession(),
-    list: () => store.listSessions(20),
-    create: (input) => store.createSession(input),
-    complete: (id) => store.completeSession(id),
-    getSummary: (id) => store.getSessionSummary(id),
-  };
-}
-
-function mergeTags(...groups: string[][]): string[] {
-  return normalizeTagList(groups.flat());
-}
-
-function safeFilePart(value: string): string {
-  return value.replace(/[^a-zA-Z0-9._-]/gu, "_").slice(0, 80);
 }
 
 function renderOptions(
