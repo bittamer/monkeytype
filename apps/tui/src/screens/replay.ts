@@ -1,6 +1,6 @@
 import { colorize } from "../spike/ansi.js";
 import { replayEventAt, replayLine } from "../replay.js";
-import type { TuiReplayState } from "../state/app-state.js";
+import type { TuiReplayState } from "../state/contracts.js";
 import { renderScreenWithFooter } from "./layout.js";
 import type { RenderOptions } from "./types.js";
 import { renderFooter, renderSection, truncateMiddle } from "./widgets.js";

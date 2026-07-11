@@ -1,6 +1,6 @@
 import { colorize } from "../spike/ansi.js";
 import type { TuiConfig } from "../config.js";
-import type { TuiTagState } from "../state/app-state.js";
+import type { TuiTagState } from "../state/contracts.js";
 import { formatTagListForEdit } from "../tag-list.js";
 import { renderScreenWithFooter } from "./layout.js";
 import type { RenderOptions } from "./types.js";

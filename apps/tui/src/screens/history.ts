@@ -1,6 +1,6 @@
 import type { SavedResult } from "@monkeytype/local-user-data";
 import { colorize } from "../spike/ansi.js";
-import type { TuiHistoryState } from "../state/app-state.js";
+import type { TuiHistoryState } from "../state/contracts.js";
 import { renderScreenWithFooter } from "./layout.js";
 import { renderResultChart } from "./result-chart.js";
 import type { RenderOptions } from "./types.js";

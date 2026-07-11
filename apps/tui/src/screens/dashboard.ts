@@ -2,7 +2,7 @@ import type { TypingResult } from "@monkeytype/typing-core";
 import type { SavedResult } from "@monkeytype/local-user-data";
 import type { TuiConfig } from "../config.js";
 import { colorize } from "../spike/ansi.js";
-import type { TuiStatsSnapshot } from "../state/app-state.js";
+import type { TuiStatsSnapshot } from "../state/contracts.js";
 import type { ListNavigationState } from "../state/navigation.js";
 import { renderScreenWithFooter } from "./layout.js";
 import type { RenderOptions } from "./types.js";

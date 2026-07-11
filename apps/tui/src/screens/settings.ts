@@ -7,7 +7,7 @@ import {
 } from "../settings-model.js";
 import { colorize } from "../spike/ansi.js";
 import { cellWidth } from "../spike/unicode.js";
-import type { TuiSettingsState } from "../state/app-state.js";
+import type { TuiSettingsState } from "../state/contracts.js";
 import { renderScreenWithFooter } from "./layout.js";
 import type { RenderOptions } from "./types.js";
 import {

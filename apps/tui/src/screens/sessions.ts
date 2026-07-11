@@ -1,6 +1,6 @@
 import type { SavedSession, SessionSummary } from "@monkeytype/local-user-data";
 import { colorize } from "../spike/ansi.js";
-import type { TuiSessionState } from "../state/app-state.js";
+import type { TuiSessionState } from "../state/contracts.js";
 import { renderScreenWithFooter } from "./layout.js";
 import { downsampleSeries, renderSparkline } from "./result-chart.js";
 import type { RenderOptions } from "./types.js";

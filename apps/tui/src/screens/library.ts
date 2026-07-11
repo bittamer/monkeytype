@@ -3,7 +3,7 @@ import { graphemes } from "../spike/unicode.js";
 import type {
   TuiFavoriteQuoteSummary,
   TuiLibraryState,
-} from "../state/app-state.js";
+} from "../state/contracts.js";
 import type { ListNavigationState } from "../state/navigation.js";
 import { renderScreenWithFooter } from "./layout.js";
 import type { RenderOptions } from "./types.js";

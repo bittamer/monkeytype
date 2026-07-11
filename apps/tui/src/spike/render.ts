@@ -15,7 +15,8 @@ import { renderTagEditorScreen, renderTagsScreen } from "../screens/tags.js";
 import { renderStatsScreen } from "../screens/stats.js";
 import { renderTestScreen, renderWords } from "../screens/test.js";
 import type { RenderOptions } from "../screens/types.js";
-import { commandPaletteItems, type TuiAppState } from "../state/app-state.js";
+import { commandPaletteItems } from "../state/app-state.js";
+import type { TuiAppState } from "../state/contracts.js";
 
 export type { RenderOptions };
 

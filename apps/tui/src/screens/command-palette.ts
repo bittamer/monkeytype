@@ -1,5 +1,5 @@
 import { colorize } from "../spike/ansi.js";
-import type { TuiCommandPaletteState } from "../state/app-state.js";
+import type { TuiCommandPaletteState } from "../state/contracts.js";
 import type { CommandMatch } from "../state/commands.js";
 import { renderScreenWithFooter } from "./layout.js";
 import type { RenderOptions } from "./types.js";

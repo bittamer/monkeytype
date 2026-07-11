@@ -18,6 +18,7 @@ export * from "./spike/unicode.js";
 export * from "./replay.js";
 export * from "./settings-model.js";
 export * from "./state/app-state.js";
+export type * from "./state/contracts.js";
 export * from "./state/commands.js";
 export * from "./state/history-filter.js";
 export * from "./state/navigation.js";

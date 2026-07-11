@@ -20,7 +20,7 @@ import type {
   TuiStatsChartMode,
   TuiStatsSnapshot,
   TuiStatsTab,
-} from "../state/app-state.js";
+} from "../state/contracts.js";
 import { renderScreenWithFooter } from "./layout.js";
 import {
   downsampleSeries,
