@@ -1,8 +1,3 @@
-import {
-  type CoreConfigInput,
-  type EngineSnapshot,
-  type TypingEngineOptions,
-} from "@monkeytype/typing-core";
 import type {
   ResultExportFormat,
   ResultFilter,
@@ -65,6 +60,13 @@ import {
   refreshSessions,
   refreshTags,
 } from "./collections.js";
+import {
+  continueAppState,
+  restartAppState,
+  restartWithConfig,
+  setContentActionStatus,
+  syncScreen,
+} from "./test-lifecycle.js";
 
 export type * from "./contracts.js";
 export { createAppState } from "./create-state.js";
@@ -79,6 +81,11 @@ export {
   refreshSessions,
   refreshTags,
 } from "./collections.js";
+export {
+  continueAppState,
+  restartAppState,
+  tickAppState,
+} from "./test-lifecycle.js";
 
 export function commandPaletteItems(state: TuiAppState): CommandMatch[] {
   return matchCommands(
@@ -171,58 +178,6 @@ export async function dispatchTerminalEvent(
 
   syncScreen(state);
   return false;
-}
-
-export function tickAppState(state: TuiAppState, now: number): void {
-  state.engine.tick(now);
-  syncScreen(state);
-}
-
-export function restartAppState(state: TuiAppState, now: number): void {
-  const snapshot = state.engine.getState();
-  if (snapshot.result !== null) state.lastResult = snapshot.result;
-  const config = coreConfigFromTui(state.config, snapshot.config);
-  state.engineOptions = restartOptionsFromSnapshot(snapshot, config);
-  state.engine.restart(state.engineOptions, now);
-  state.screen = "test";
-  state.previousScreen = "test";
-  state.navigationStack = [];
-  state.savedResult = null;
-  state.resultStatus = null;
-}
-
-export async function continueAppState(
-  state: TuiAppState,
-  now: number,
-): Promise<void> {
-  const snapshot = state.engine.getState();
-  if (snapshot.result !== null) state.lastResult = snapshot.result;
-  const config = coreConfigFromTui(state.config, snapshot.config);
-  const previousSeed = state.contentSeed;
-  const previousOptions = state.engineOptions;
-  state.contentSeed += 1;
-  try {
-    state.engineOptions =
-      state.resolveEngineOptions === undefined
-        ? continueOptionsFromSnapshot(snapshot, config, state.contentSeed)
-        : await state.resolveEngineOptions(cloneTuiConfig(state.config), {
-            seed: state.contentSeed,
-            reason: "continue",
-          });
-    state.engine.restart(state.engineOptions, now);
-    state.screen = "test";
-    state.previousScreen = "test";
-    state.navigationStack = [];
-    state.savedResult = null;
-    state.resultStatus = null;
-  } catch (error) {
-    state.contentSeed = previousSeed;
-    state.engineOptions = previousOptions;
-    setContentActionStatus(
-      state,
-      error instanceof Error ? error.message : "continue failed",
-    );
-  }
 }
 
 async function dispatchDashboardEvent(
@@ -933,14 +888,6 @@ async function dispatchCommandPaletteEvent(
   return false;
 }
 
-function syncScreen(state: TuiAppState): void {
-  const snapshot = state.engine.getState();
-  if (snapshot.result !== null) state.lastResult = snapshot.result;
-  if (state.screen === "test" && snapshot.status === "complete") {
-    state.screen = "result";
-  }
-}
-
 function goToScreen(
   state: TuiAppState,
   screen: TuiScreen,
@@ -1469,14 +1416,6 @@ function currentQuoteTarget(
   const quoteId = Number(result.mode2);
   if (!Number.isInteger(quoteId)) return null;
   return { language: result.language, quoteId };
-}
-
-function setContentActionStatus(state: TuiAppState, status: string): void {
-  if (state.screen === "library") {
-    state.library = { ...state.library, status };
-    return;
-  }
-  state.resultStatus = status;
 }
 
 function selectedTag(state: TuiAppState): TagSummary | null {
@@ -3270,119 +3209,6 @@ async function adjustLimit(
       config.words = clamp(config.words + delta * 5, 1, 1000);
     }
   });
-}
-
-async function restartWithConfig(
-  state: TuiAppState,
-  now: number,
-): Promise<void> {
-  const snapshot = state.engine.getState();
-  if (snapshot.result !== null) state.lastResult = snapshot.result;
-  const config = coreConfigFromTui(state.config, snapshot.config);
-  if (state.resolveEngineOptions === undefined) {
-    state.engineOptions = restartOptionsFromSnapshot(snapshot, config);
-  } else {
-    state.contentSeed += 1;
-    state.engineOptions = await state.resolveEngineOptions(
-      cloneTuiConfig(state.config),
-      {
-        seed: state.contentSeed,
-        reason: "config",
-      },
-    );
-  }
-  state.engine.restart(state.engineOptions, now);
-  state.screen = state.screen === "result" ? "test" : state.screen;
-}
-
-function restartOptionsFromSnapshot(
-  snapshot: EngineSnapshot,
-  config: CoreConfigInput,
-): TypingEngineOptions {
-  if (config.mode === "words" || config.mode === "time") {
-    return { words: wordsForRestart(snapshot.words, config), config };
-  }
-  return { generated: snapshot.generated, config };
-}
-
-function continueOptionsFromSnapshot(
-  snapshot: EngineSnapshot,
-  config: CoreConfigInput,
-  seed: number,
-): TypingEngineOptions {
-  if (config.mode === "zen") {
-    return restartOptionsFromSnapshot(snapshot, config);
-  }
-  const words = wordsForContinue(snapshot.words, config, seed);
-  if (words.length <= 1 && snapshot.words.length <= 1) {
-    return restartOptionsFromSnapshot(snapshot, config);
-  }
-  return {
-    generated: {
-      ...snapshot.generated,
-      words,
-      targetText: words.join(" "),
-    },
-    config,
-  };
-}
-
-function wordsForRestart(
-  words: readonly string[],
-  config: CoreConfigInput,
-): string[] {
-  const source = words.length > 0 ? words : ["the", "quick", "brown", "fox"];
-  const count =
-    config.mode === "time"
-      ? Math.max(source.length, (config.mode2 ?? 30) * 12, 200)
-      : Math.max(config.mode2 ?? source.length, 1);
-  const output: string[] = [];
-  for (let index = 0; index < count; index++) {
-    const word = source[index % source.length];
-    if (word !== undefined) output.push(word);
-  }
-  return output;
-}
-
-function wordsForContinue(
-  words: readonly string[],
-  config: CoreConfigInput,
-  seed: number,
-): string[] {
-  const source = words.length > 0 ? words : ["the", "quick", "brown", "fox"];
-  if (source.length <= 1) return wordsForRestart(source, config);
-  const offset = Math.abs(seed) % source.length;
-  const rotated =
-    offset === 0
-      ? [...source.slice(1), source[0] as string]
-      : [...source.slice(offset), ...source.slice(0, offset)];
-  return wordsForRestart(rotated, config);
-}
-
-function coreConfigFromTui(
-  config: TuiConfig,
-  fallback: CoreConfigInput,
-): CoreConfigInput {
-  return {
-    ...fallback,
-    mode: config.mode,
-    mode2:
-      config.mode === "time"
-        ? config.time
-        : config.mode === "words"
-          ? config.words
-          : config.mode === "quote"
-            ? (config.quoteId ?? config.quoteLength)
-            : fallback.mode2,
-    language: config.language,
-    punctuation: config.punctuation,
-    numbers: config.numbers,
-    difficulty: config.difficulty,
-    stopOnError: config.stopOnError,
-    blindMode: config.blindMode,
-    lazyMode: config.lazyMode,
-    funboxes: config.funboxes,
-  };
 }
 
 function nextValue<const T>(current: T, values: readonly T[]): T {
