@@ -13,6 +13,7 @@ export * from "./screens/test.js";
 export * from "./screens/widgets.js";
 export * from "./spike/ansi.js";
 export * from "./spike/input.js";
+export type * from "./state/input-event.js";
 export * from "./spike/render.js";
 export * from "./spike/unicode.js";
 export * from "./replay.js";

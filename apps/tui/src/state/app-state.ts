@@ -6,9 +6,9 @@ import type {
   SavedResult,
   TagSummary,
 } from "@monkeytype/local-user-data";
-import { graphemes } from "../spike/unicode.js";
+import { graphemes } from "@monkeytype/typing-core";
 import { cloneTuiConfig, type TuiConfig, type TuiMode } from "../config.js";
-import type { TerminalInputEvent } from "../spike/input.js";
+import type { TerminalInputEvent } from "./input-event.js";
 import {
   formatTagListForEdit,
   normalizeTagList,

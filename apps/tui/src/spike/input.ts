@@ -1,18 +1,8 @@
 import type { Key } from "node:readline";
 import { defaultTuiConfig, type TuiKeybindings } from "../config.js";
+import type { TerminalInputEvent } from "../state/input-event.js";
 
-export type TerminalInputEvent =
-  | { type: "insert"; text: string; now: number }
-  | { type: "deleteBackward"; granularity: "char" | "word"; now: number }
-  | { type: "move"; delta: number; now: number }
-  | { type: "restart"; now: number }
-  | { type: "openHelp"; now: number }
-  | { type: "openSettings"; now: number }
-  | { type: "openCommandPalette"; now: number }
-  | { type: "submit"; now: number }
-  | { type: "cancel"; now: number }
-  | { type: "quit"; now: number }
-  | { type: "noop"; now: number };
+export type { TerminalInputEvent } from "../state/input-event.js";
 
 export function normalizeKeypress(
   sequence: string | undefined,
