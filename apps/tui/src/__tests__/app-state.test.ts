@@ -1117,6 +1117,21 @@ describe("TUI app state", () => {
     });
     expect(
       stripAnsi(renderApp(unavailable, { columns: 80, color: false })),
+    ).toContain("storage unavailable");
+
+    const statsUnavailable = createAppState(
+      {
+        words: ["one"],
+        config: { mode: "words", mode2: 1 },
+      },
+      defaultTuiConfig,
+      {
+        historyStore: historyStore([]),
+        loadStats: () => null,
+      },
+    );
+    expect(
+      stripAnsi(renderApp(statsUnavailable, { columns: 80, color: false })),
     ).toContain("local stats unavailable");
 
     const empty = createAppState(

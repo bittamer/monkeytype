@@ -56,6 +56,7 @@ import {
   loadStatsSnapshot,
   mergeTags,
 } from "../runtime/local-adapters.js";
+import { ResultSaveQueue } from "../runtime/result-save-queue.js";
 import {
   ansi,
   resolveColorMode,
@@ -275,28 +276,30 @@ async function runInteractive(
     sessionStore: createSessionStore(resultStore),
   });
   let savedResultId: string | null = null;
-  let resultSavingDisabled = false;
+  const resultSaveQueue = new ResultSaveQueue();
   const render = (): void => {
     options.stdout.write(ansi.hideCursor);
     options.stdout.write(renderApp(state, renderOptions(options, state)));
   };
-  const saveCompletedResult = (): void => {
+  const saveCompletedResult = (force = false): void => {
     const snapshot = state.engine.getState();
-    if (snapshot.result === null) {
+    if (snapshot.result === null && !resultSaveQueue.hasPending) {
       savedResultId = null;
-      resultSavingDisabled = false;
+      return;
+    }
+    if (resultStore === null) {
+      if (state.config.resultSaving && state.resultStatus === null) {
+        state.resultStatus = "storage unavailable; result not saved";
+        state.persistenceStatus = state.resultStatus;
+      }
       return;
     }
     if (
-      resultStore === null ||
-      savedResultId !== null ||
-      resultSavingDisabled ||
-      !state.config.resultSaving
+      snapshot.result !== null &&
+      savedResultId === null &&
+      state.config.resultSaving
     ) {
-      return;
-    }
-    try {
-      const saved = resultStore.saveResult(snapshot.result, {
+      resultSaveQueue.enqueue(snapshot.result, {
         terminal: process.env["TERM"] ?? null,
         terminalColumns: options.stdout.columns ?? null,
         terminalRows: options.stdout.rows ?? null,
@@ -305,19 +308,51 @@ async function runInteractive(
         eventLog: state.config.replaySaving ? snapshot.eventLog : [],
         sessionId: state.session.active?.id ?? null,
       });
-      savedResultId = saved.id;
-      state.savedResult = saved;
-      state.resultStatus = null;
-      refreshAppStats(state);
-      refreshHistory(state);
-      refreshTags(state);
-      refreshSessions(state);
-      if (state.config.promptForTagsAfterTest) {
-        openSavedResultTagEditor(state);
-      }
-    } catch {
-      resultSavingDisabled = true;
     }
+    const attempt = resultSaveQueue.attempt(resultStore, options.now(), force);
+    if (attempt.status === "failed") {
+      state.resultStatus = `result save failed: ${attempt.error instanceof Error ? attempt.error.message : String(attempt.error)}`;
+      state.persistenceStatus = state.resultStatus;
+      return;
+    }
+    if (attempt.status !== "saved") return;
+    const saved = attempt.saved;
+    const savedCurrentResult = snapshot.result === attempt.result;
+    savedResultId = savedCurrentResult ? saved.id : null;
+    if (savedCurrentResult) state.savedResult = saved;
+    state.resultStatus = savedCurrentResult ? null : state.resultStatus;
+    if (!resultSaveQueue.hasPending) state.persistenceStatus = null;
+    if (savedCurrentResult && state.config.promptForTagsAfterTest) {
+      openSavedResultTagEditor(state);
+    }
+    const refreshFailures: string[] = [];
+    for (const [name, refresh] of [
+      [
+        "stats",
+        (): void => {
+          refreshAppStats(state);
+          if (state.stats === null) throw new Error("unavailable");
+        },
+      ],
+      ["history", (): void => refreshHistory(state)],
+      ["tags", (): void => refreshTags(state)],
+      ["sessions", (): void => refreshSessions(state)],
+    ] as const) {
+      try {
+        refresh();
+      } catch {
+        refreshFailures.push(name);
+      }
+    }
+    if (refreshFailures.length > 0) {
+      const status = `result saved; refresh failed: ${refreshFailures.join(", ")}`;
+      if (state.screen === "tagEditor") {
+        state.tags = { ...state.tags, status };
+      } else {
+        state.resultStatus = status;
+      }
+    }
+    if (force && resultSaveQueue.hasPending) saveCompletedResult(true);
   };
   const tick = (): void => {
     tickAppState(state, options.now());
@@ -334,6 +369,7 @@ async function runInteractive(
   let inputQueue: Promise<void> = Promise.resolve();
   let cleanedUp = false;
   let rawEnabled = false;
+  let exitSignal: NodeJS.Signals | null = null;
 
   try {
     readline.emitKeypressEvents(options.stdin);
@@ -359,7 +395,6 @@ async function runInteractive(
           handleResize = null;
         }
       };
-      removeSignalHandlers = installSignalHandlers(cleanup, stop);
       const finish = (): void => {
         stop();
         // oxlint-disable-next-line no-multiple-resolved -- guarded by `done`.
@@ -369,6 +404,11 @@ async function runInteractive(
         stop();
         reject(error);
       };
+      removeSignalHandlers = installSignalHandlers((signal) => {
+        exitSignal = signal;
+        stop();
+        void inputQueue.then(resolve, reject);
+      });
 
       interval = setInterval(() => {
         try {
@@ -426,8 +466,12 @@ async function runInteractive(
     if (handleResize !== null) {
       options.stdout.off("resize", handleResize);
     }
+    saveCompletedResult(true);
     cleanup();
     await saveInteractiveConfig(state.config, initialConfig, options);
+  }
+  if (exitSignal !== null) {
+    process.exitCode = exitSignal === "SIGINT" ? 130 : 143;
   }
 
   function cleanup(): void {
@@ -457,8 +501,7 @@ async function runInteractive(
 }
 
 function installSignalHandlers(
-  cleanup: () => void,
-  stop: () => void,
+  onSignal: (signal: NodeJS.Signals) => void,
 ): () => void {
   const signals: NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
   let removed = false;
@@ -470,10 +513,8 @@ function installSignalHandlers(
     }
   };
   const handleSignal = (signal: NodeJS.Signals): void => {
-    stop();
-    cleanup();
     remove();
-    process.kill(process.pid, signal);
+    onSignal(signal);
   };
 
   for (const signal of signals) {

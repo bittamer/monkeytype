@@ -88,6 +88,9 @@ export function renderTagEditorScreen(
       [truncateMiddle(tags.draft || " ", Math.max(options.columns - 2, 1))],
       options,
     ),
+    ...(tags.status === null
+      ? []
+      : ["", colorize(tags.status, "sub", options)]),
   ];
 
   return renderScreenWithFooter(

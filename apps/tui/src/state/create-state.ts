@@ -55,6 +55,7 @@ export function createAppState(
     commandPalette: createCommandPaletteState(),
     savedResult: null,
     resultStatus: null,
+    persistenceStatus: null,
     contentSeed: 0,
     resolveEngineOptions: options.resolveEngineOptions,
     loadStats: options.loadStats,

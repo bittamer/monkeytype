@@ -39,12 +39,14 @@ describe("tags screens", () => {
         {
           ...state(),
           draft: "VeryLongDaily界TagName Focus",
+          status: "result saved; refresh failed",
         },
         { columns: 16, color: false },
       ),
     );
 
     expect(rendered).toContain("Tag Editor");
+    expect(rendered).toContain("refresh failed");
     expect(rendered.split("\n").every((line) => cellWidth(line) <= 16)).toBe(
       true,
     );

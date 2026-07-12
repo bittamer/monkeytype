@@ -62,6 +62,7 @@ export type TuiAppState = {
   commandPalette: TuiCommandPaletteState;
   savedResult: SavedResult | null;
   resultStatus: string | null;
+  persistenceStatus: string | null;
   contentSeed: number;
   resolveEngineOptions?: TuiEngineOptionsResolver;
   loadStats?: TuiStatsLoader;

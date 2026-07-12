@@ -41,6 +41,8 @@ export function renderApp(state: TuiAppState, options: RenderOptions): string {
         state.lastResult ?? snapshot.result,
         state.lists.dashboardRecent,
         options,
+        state.historyStore !== undefined,
+        state.persistenceStatus,
       );
     case "stats":
       return renderStatsScreen(

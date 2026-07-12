@@ -21,6 +21,8 @@ export function renderDashboardScreen(
   lastResult: TypingResult | null,
   recentNavigation: ListNavigationState,
   options: RenderOptions,
+  storageAvailable = true,
+  persistenceStatus: string | null = null,
 ): string {
   const childOptions = indentedOptions(options);
   const lines = [
@@ -28,6 +30,9 @@ export function renderDashboardScreen(
     "Dashboard",
     "",
     `current  ${config.mode} ${currentModeDetail(config)}  ${config.language}`,
+    ...(persistenceStatus === null
+      ? []
+      : ["", colorize(persistenceStatus, "error", options)]),
     "",
   ];
 
@@ -35,7 +40,9 @@ export function renderDashboardScreen(
     lines.push(
       ...renderEmptyState(
         "stats",
-        "local stats unavailable; results still run locally",
+        storageAvailable
+          ? "local stats unavailable; storage status unknown"
+          : "storage unavailable; results will not be saved",
         options,
       ),
     );
