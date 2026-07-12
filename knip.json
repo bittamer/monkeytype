@@ -1,16 +1,27 @@
 {
   "entry": [".husky/*", "commitlint.config.cjs"],
   "workspaces": {
-    "apps/*": {
-      "entry": [
-        "scripts/*.mjs",
-        "src/cli.ts",
-        "src/index.ts",
-        "tsup.config.js"
-      ],
+    "apps/tui": {
+      "entry": ["scripts/*.mjs", "src/cli.ts", "tsup.config.js"],
       "project": ["scripts/*.mjs", "src/**/*.ts", "tsup.config.js"]
     },
-    "packages/*": {
+    "packages/local-user-data": {
+      "entry": ["src/index.ts", "tsup.config.js"],
+      "project": ["src/**/*.ts", "tsup.config.js"]
+    },
+    "packages/terminal-assets": {
+      "entry": ["src/index.ts", "tsup.config.js"],
+      "project": ["src/**/*.ts", "tsup.config.js"]
+    },
+    "packages/tsup-config": {
+      "entry": ["src/index.ts", "tsup.config.js"],
+      "project": ["src/**/*.ts", "tsup.config.js"]
+    },
+    "packages/typescript-config": {
+      "entry": ["base.json"],
+      "project": ["*.json"]
+    },
+    "packages/typing-core": {
       "entry": ["src/index.ts", "tsup.config.js"],
       "project": ["src/**/*.ts", "tsup.config.js"]
     }
